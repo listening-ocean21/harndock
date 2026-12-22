@@ -37,7 +37,8 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
+import { selectPresentations, UsageBalanceDetails, useNowMinuteMs } from "./UsageLimits.tsx";
+import { PROVIDER_LABEL, usageLimitsProviderKind } from "./usageProviders.ts";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   reset: msg("Reset applied. Your windows have cleared."),
@@ -188,6 +189,14 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const providerKind = account
+    ? usageLimitsProviderKind(account.driver, account.limits.balance !== undefined)
+    : null;
+  const providerLabel = account
+    ? providerKind
+      ? PROVIDER_LABEL[providerKind]
+      : (providerClients.get(account.driver)?.label ?? account.driver)
+    : "";
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -199,7 +208,7 @@ export function UsageAccountScreen() {
       paddingHorizontal={20}
       background={theme.screen}
     >
-      {!account || !window ? (
+      {!account || (!window && !account.limits.balance) ? (
         <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
           {m(msg("This account is no longer reporting limits on the selected environments."))}
         </Text>
@@ -207,7 +216,7 @@ export function UsageAccountScreen() {
         <>
           <View layout={{ gap: 8 }}>
             <Text fontSize={20} fontWeight="bold" color={theme.foreground}>
-              {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
+              {account.displayName ?? providerLabel}
             </Text>
             {account.email ? (
               <Pressable
@@ -225,44 +234,50 @@ export function UsageAccountScreen() {
               </Text>
             ) : null}
           </View>
-          <Card>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-              {window.label}
-            </Text>
-            <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-              {showUsed
-                ? m(
-                    msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
-                  )
-                : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
-            </Text>
-            {window.resetsAt ? (
-              <Text fontSize={14} color={theme.secondary}>
-                {m(
-                  msg`Resets ${{
-                    time: new Date(window.resetsAt).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
-                  }}`,
-                )}
+          {account.limits.balance ? (
+            <Card>
+              <UsageBalanceDetails limits={account.limits} />
+            </Card>
+          ) : window ? (
+            <Card>
+              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                {window.label}
               </Text>
-            ) : null}
-            {evenPace === null ? null : (
-              <Text fontSize={14} color={theme.secondary}>
+              <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
                 {showUsed
                   ? m(
-                      msg`Even pace: ${{ elapsed: usageLimitDisplayPercent(evenPace, true) }}% used by now`,
+                      msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
                     )
-                  : m(msg`Even pace: ${{ evenPace }}% left by now`)}
+                  : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
               </Text>
-            )}
-            {reset && reset.restoresPercent > 0 ? (
-              <Text fontSize={14} color={theme.secondary}>
-                {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
-              </Text>
-            ) : null}
-          </Card>
+              {window.resetsAt ? (
+                <Text fontSize={14} color={theme.secondary}>
+                  {m(
+                    msg`Resets ${{
+                      time: new Date(window.resetsAt).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }),
+                    }}`,
+                  )}
+                </Text>
+              ) : null}
+              {evenPace === null ? null : (
+                <Text fontSize={14} color={theme.secondary}>
+                  {showUsed
+                    ? m(
+                        msg`Even pace: ${{ elapsed: usageLimitDisplayPercent(evenPace, true) }}% used by now`,
+                      )
+                    : m(msg`Even pace: ${{ evenPace }}% left by now`)}
+                </Text>
+              )}
+              {reset && reset.restoresPercent > 0 ? (
+                <Text fontSize={14} color={theme.secondary}>
+                  {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
+                </Text>
+              ) : null}
+            </Card>
+          ) : null}
           <Card gap={8}>
             <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
               {account.environments.length

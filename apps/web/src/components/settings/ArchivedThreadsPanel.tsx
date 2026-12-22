@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -7,12 +8,15 @@ import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import {
-  foldSearchQuery,
-  projectSearchPathTerm,
-  scoreThreadSearch,
-} from "@t3tools/shared/paletteSearch";
+  filterArchivedThreadFolders,
+  groupArchivedThreadFoldersByProvider,
+  type ArchivedThreadRecord,
+} from "./ArchivedThreadsPanel.logic";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { shouldShowInstanceBadge } from "../../providerInstances";
+import { sidebarProviderEntriesAtom } from "../Sidebar";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -103,6 +107,7 @@ export function ArchivedThreadsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
+  const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -151,12 +156,19 @@ export function ArchivedThreadsPanel() {
       snapshot.threads.flatMap((thread) => {
         const project = projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
         if (!project) return [];
+        const presented = presentThreadShell(environmentId, thread);
+        const instanceId =
+          presented.runtime?.providerInstanceId ?? presented.modelSelection.instanceId;
+        const providerEntry = providerEntriesByEnvironment.get(environmentId)?.get(instanceId);
         return [
           {
-            ...presentThreadShell(environmentId, thread),
+            ...presented,
+            providerInstanceId: instanceId,
+            providerKey: `${environmentId}:${instanceId}`,
+            providerName: providerEntry?.displayName.trim() || String(instanceId),
             environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
             project,
-          },
+          } satisfies ArchivedThreadRecord,
         ];
       }),
     );
@@ -213,52 +225,16 @@ export function ArchivedThreadsPanel() {
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
 
-  const filteredGroups = (() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
-    const foldedQuery = foldSearchQuery(searchQuery);
-    const matches = (text: string) => text.toLocaleLowerCase().includes(query);
-    const filtered = [];
-    let firstRow = 0;
-    for (const group of archivedGroups) {
-      let threads = group.threads;
-      if (query && !matches(group.title)) {
-        // As in rankSearchItems, only try typos without a strong match. Keep archive order.
-        for (const typos of [false, true]) {
-          let strong = false;
-          threads = [];
-          for (const thread of group.threads) {
-            if (
-              matches(thread.project.title) ||
-              matches(thread.project.searchPath) ||
-              (hasMultipleEnvironments && matches(thread.environmentLabel))
-            ) {
-              strong = true;
-              threads.push(thread);
-              continue;
-            }
-            if (!foldedQuery) continue;
-            const match = scoreThreadSearch(
-              foldedQuery,
-              threadSearchSubject(
-                thread,
-                group.title,
-                hasMultipleEnvironments ? thread.environmentLabel : undefined,
-              ),
-              0,
-              { typos, picks: false },
-            );
-            if (match?.strong) strong = true;
-            if (match) threads.push(thread);
-          }
-          if (strong || !foldedQuery) break;
-        }
-      }
-      if (threads.length === 0) continue;
-      filtered.push({ ...group, threads, firstRow });
-      firstRow += threads.length;
-    }
-    return filtered;
-  })();
+  const providerOrder = environments.flatMap((environment) => {
+    const entries = providerEntriesByEnvironment.get(environment.environmentId);
+    return entries === undefined
+      ? []
+      : [...entries.keys()].map((instanceId) => `${environment.environmentId}:${instanceId}`);
+  });
+  const providerSections = groupArchivedThreadFoldersByProvider(
+    filterArchivedThreadFolders(archivedGroups, searchQuery, hasMultipleEnvironments),
+    providerOrder,
+  );
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
 
@@ -485,7 +461,7 @@ export function ArchivedThreadsPanel() {
               ) : null}
             </InputGroup>
           </SettingsSearchTarget>
-          {filteredGroups.length === 0 ? (
+          {providerSections.length === 0 ? (
             <div role="status">
               <PageEmptyState
                 icon={<SearchIcon />}
@@ -495,25 +471,80 @@ export function ArchivedThreadsPanel() {
               />
             </div>
           ) : (
-            filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
-              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
-                {Array.from(
-                  { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
-                  (_, chunkIndex) => {
-                    const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                    const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-                    return (
-                      <ArchivedThreadChunk
-                        key={chunkIndex}
-                        rowCount={rows.length}
-                        initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
-                        renderRows={() => rows.map(renderRow)}
+            providerSections.map((provider) => {
+              const entries = providerEntriesByEnvironment.get(provider.environmentId);
+              const providerEntry = entries?.get(provider.instanceId);
+              const showBadge =
+                providerEntry !== undefined &&
+                shouldShowInstanceBadge(providerEntry, entries?.values() ?? []);
+              return (
+                <SettingsSection
+                  key={provider.providerKey}
+                  data-testid="archived-provider-group"
+                  data-provider-group={provider.providerKey}
+                  title={provider.displayName}
+                  titleAction={
+                    hasMultipleEnvironments ? (
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {provider.environmentLabel}
+                      </span>
+                    ) : undefined
+                  }
+                  icon={
+                    providerEntry ? (
+                      <ProviderInstanceIcon
+                        driverKind={providerEntry.driverKind}
+                        displayName={providerEntry.displayName}
+                        accentColor={providerEntry.accentColor}
+                        acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+                        acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+                        showBadge={showBadge}
+                        size="compact"
+                        iconClassName="size-4"
                       />
-                    );
-                  },
-                )}
-              </SettingsSection>
-            ))
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold leading-none text-muted-foreground"
+                      >
+                        {provider.displayName.trim().slice(0, 2).toUpperCase()}
+                      </span>
+                    )
+                  }
+                >
+                  {provider.folders.map((folder) => (
+                    <div
+                      key={folder.key}
+                      data-testid="archived-directory-group"
+                      data-archived-directory={folder.key}
+                    >
+                      <div className="flex h-8 items-center gap-2 px-3 text-xs font-medium text-muted-foreground sm:px-4">
+                        <ProjectFavicon project={folder.project} className="size-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate" dir={textDirection(folder.title)}>
+                          {folder.title}
+                        </span>
+                        <span className="shrink-0 tabular-nums">{folder.threads.length}</span>
+                      </div>
+                      {Array.from(
+                        { length: Math.ceil(folder.threads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+                        (_, chunkIndex) => {
+                          const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+                          const rows = folder.threads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+                          return (
+                            <ArchivedThreadChunk
+                              key={chunkIndex}
+                              rowCount={rows.length}
+                              initiallyMounted={folder.firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
+                              renderRows={() => rows.map(renderRow)}
+                            />
+                          );
+                        },
+                      )}
+                    </div>
+                  ))}
+                </SettingsSection>
+              );
+            })
           )}
         </>
       )}

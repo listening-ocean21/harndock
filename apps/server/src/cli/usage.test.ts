@@ -16,6 +16,7 @@ import {
   UsageLimitSourceId,
   UsageTokenTotals,
   ServerConfig,
+  type ServerProviderUsageBalance,
   type UsageSummary,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
@@ -88,6 +89,16 @@ const limits = {
   ],
   resetCredits: { availableCount: 2, nextCreditId: "test-credit" },
 };
+const dshBalance: ServerProviderUsageBalance = {
+  source: "deepseekApiKey",
+  currency: "CNY",
+  status: "fresh",
+  totalBalance: "12345.6789",
+  toppedUpBalance: "10000.0000",
+  grantedBalance: "2345.6789",
+  updatedAt: "2026-09-26T00:00:00Z",
+  lastAttemptAt: "2026-09-26T00:00:00Z",
+};
 const config: ServerConfig = {
   environment: {
     environmentId: EnvironmentId.make("test"),
@@ -127,7 +138,7 @@ const config: ServerConfig = {
         kind: "cliproxy",
         enabled: true,
         url: "http://localhost:9999",
-        managementKey: "",
+        managementKey: "sk-fixture-secret",
       },
     },
   },
@@ -146,6 +157,21 @@ const config: ServerConfig = {
       skills: [],
       usageLimits: limits,
     },
+    {
+      instanceId: ProviderInstanceId.make("dsh"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "DSH",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "unauthenticated" },
+      checkedAt: summary.readAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: { checkedAt: summary.readAt, windows: [], balance: dshBalance },
+    },
   ],
 };
 const sources = [
@@ -162,6 +188,7 @@ const sources = [
     kind: "cliproxy",
     label: "Test hub",
     checkedAt: summary.readAt,
+    error: "fixture hub unavailable",
     accounts: [
       { id: "duplicate", driver: "codex", email: "test@example.test", usageLimits: limits },
       { id: "hub-only", driver: "claude", usageLimits: limits },
@@ -307,7 +334,20 @@ const decodeLimits = Schema.decodeUnknownEffect(
         Schema.Struct({
           limits: Schema.Struct({
             windows: Schema.Array(Schema.Struct({ remainingPercent: Schema.Number })),
-            resetCredits: Schema.Struct({ availableCount: Schema.Number }),
+            resetCredits: Schema.optional(Schema.Struct({ availableCount: Schema.Number })),
+            balance: Schema.optional(
+              Schema.Struct({
+                source: Schema.Literal("deepseekApiKey"),
+                currency: Schema.Literal("CNY"),
+                status: Schema.Literals(["fresh", "stale", "unavailable"]),
+                totalBalance: Schema.NullOr(Schema.String),
+                toppedUpBalance: Schema.NullOr(Schema.String),
+                grantedBalance: Schema.NullOr(Schema.String),
+                updatedAt: Schema.NullOr(Schema.String),
+                lastAttemptAt: Schema.String,
+                failure: Schema.optional(Schema.String),
+              }),
+            ),
           }),
         }),
       ),
@@ -402,11 +442,24 @@ describe("t3 usage", () => {
           [[AuthOrchestrationReadScope]],
         );
         assert.equal(output.quotaSources[0]?.accounts[0]?.windows[0]?.remainingPercent, 20);
-        assert.equal(output.accounts.length, 2);
+        assert.equal(output.accounts.length, 3);
         assert.equal(output.accounts[0]?.limits.windows[0]?.remainingPercent, 20);
-        assert.equal(output.accounts[0]?.limits.resetCredits.availableCount, 2);
+        assert.equal(output.accounts[0]?.limits.resetCredits?.availableCount, 2);
+        assert.deepEqual(
+          output.accounts.find((account) => account.limits.balance)?.limits.balance,
+          dshBalance,
+        );
+        assert.include(output.notices, "Test hub: fixture hub unavailable");
+        assert.include(
+          output.notices,
+          "DSH: Third-party gateways used through DSH do not expose a balance API yet. Their token usage is still counted in Usage.",
+        );
         assert.notInclude(text, "redeem");
         assert.notInclude(text, "test-credit");
+        assert.notInclude(text, "sk-fixture-secret");
+        assert.notInclude(text, "Authorization");
+        assert.notInclude(text, "Bearer");
+        assert.notInclude(text, "credentials.yaml");
         assert.deepEqual(
           requests.filter((r) => r._tag === "Request").map((r) => r.tag),
           ["subscribeServerConfig"],

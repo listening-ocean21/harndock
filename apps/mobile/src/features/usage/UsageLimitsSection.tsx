@@ -10,6 +10,7 @@ import {
   type ProviderConsumeResetCreditInput,
   type ServerProvider,
   type ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
@@ -20,7 +21,12 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  limitsNotice,
+  resetCreditChoices,
+  usageBalancePresentation,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -42,7 +48,7 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { DSH_BALANCE_GATEWAY_NOTE, usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
   ahead: msg("ahead of pace"),
@@ -56,6 +62,77 @@ function useBarColor(driver: Driver): string | null {
   const colors = useProviderColors();
   const kind = usageProviderKind(driver);
   return kind ? colors[kind] : null;
+}
+
+export function UsageBalanceDetails({
+  limits,
+  dense = false,
+  showGatewayNote = true,
+}: {
+  readonly limits: ServerProviderUsageLimits;
+  readonly dense?: boolean;
+  readonly showGatewayNote?: boolean;
+}) {
+  const m = useMessages();
+  const presentation = usageBalancePresentation(limits, m);
+  if (!presentation) return null;
+  const showAmounts = !limits.needsUsageAccess;
+  const unavailable = m(msg("Unavailable"));
+  const updatedAt =
+    presentation.status === "stale" && presentation.updatedAt
+      ? new Date(presentation.updatedAt).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : null;
+  return (
+    <View className={dense ? "gap-2" : "gap-2.5"}>
+      {showAmounts ? (
+        <>
+          <Text className="text-sm font-t3-medium text-foreground">
+            <T>Official DeepSeek API balance</T>
+          </Text>
+          <View className="flex-row items-baseline justify-between gap-3">
+            <Text className="text-sm text-foreground-muted">
+              <T>Total balance</T>
+            </Text>
+            <Text className="text-base font-t3-medium tabular-nums text-foreground">
+              {presentation.total ?? unavailable}
+            </Text>
+          </View>
+          {presentation.toppedUp !== null ? (
+            <View className="flex-row items-baseline justify-between gap-3">
+              <Text className="text-sm text-foreground-muted">
+                <T>Topped-up balance</T>
+              </Text>
+              <Text className="text-sm tabular-nums text-foreground">{presentation.toppedUp}</Text>
+            </View>
+          ) : null}
+          {presentation.granted !== null ? (
+            <View className="flex-row items-baseline justify-between gap-3">
+              <Text className="text-sm text-foreground-muted">
+                <T>Granted balance</T>
+              </Text>
+              <Text className="text-sm tabular-nums text-foreground">{presentation.granted}</Text>
+            </View>
+          ) : null}
+          {updatedAt ? (
+            <Text className="text-xs text-foreground-tertiary">
+              <T>
+                Last successful update <Var>{updatedAt}</Var>
+              </T>
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+      {presentation.notice ? (
+        <Text className="text-sm text-warning-foreground">{presentation.notice}</Text>
+      ) : null}
+      {showGatewayNote ? (
+        <Text className="text-xs text-foreground-muted">{m(DSH_BALANCE_GATEWAY_NOTE)}</Text>
+      ) : null}
+    </View>
+  );
 }
 
 function WindowRow(props: {
@@ -200,7 +277,8 @@ export function AccountLimits(props: {
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   const m = useMessages();
   if (!limits) return null;
-  const notice = limitsNotice(limits, m);
+  const hasBalance = limits.balance !== undefined;
+  const notice = hasBalance ? null : limitsNotice(limits, m);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -224,7 +302,9 @@ export function AccountLimits(props: {
         </View>
         {props.trailing}
       </View>
-      {notice ? (
+      {hasBalance ? (
+        <UsageBalanceDetails limits={limits} dense={dense} />
+      ) : notice ? (
         <Text className="text-sm text-foreground-muted">{notice}</Text>
       ) : (
         <View className="gap-3">

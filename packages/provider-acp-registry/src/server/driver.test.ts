@@ -17,9 +17,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -34,6 +37,7 @@ import {
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { DSH_API_KEY_ENV, DSH_HOME_ENV } from "./dshIdentity.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -62,6 +66,26 @@ function catalogWithInspection(
     inspect: () => Effect.succeed(inspection),
     resolve: () => Effect.die("unused resolve"),
     uninstallManagedBinary: () => Effect.die("unused uninstall"),
+  };
+}
+
+function localReadyCatalog(): AcpRegistrySupport.AcpRegistryCatalog["Service"] {
+  const inspection: AcpRegistrySupport.AcpRegistryInspection = {
+    status: "ready",
+    agentId: "local-test",
+    version: "1.0.0",
+    distribution: "local",
+  };
+  return {
+    ...catalogWithInspection(inspection),
+    inspect: () => Effect.succeed(inspection),
+    resolve: () =>
+      Effect.fail(
+        new AcpRegistrySupport.AcpRegistryError({
+          reason: "probe_failed",
+          detail: "spawn disabled in test",
+        }),
+      ),
   };
 }
 
@@ -680,6 +704,12 @@ const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
     ),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("must not make a real HTTP request")),
+    ),
+  ),
 );
 
 it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
@@ -1262,6 +1292,244 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(invalidations).toBe(1);
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
+      }),
+  );
+  it.effect(
+    "keeps non-DSH local instances free of usage limits, credential reads, and HTTP requests",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-non-dsh-" });
+        const credentialPath = path.join(home, ".credentials.yaml");
+        yield* fileSystem.writeFileString(
+          credentialPath,
+          `version: 1\nrefs:\n  ${DSH_API_KEY_ENV}: "sk-non-dsh-must-not-read"\n`,
+        );
+        let credentialTouches = 0;
+        let httpCalls = 0;
+        const wrappedFs: FileSystem.FileSystem = new Proxy(fileSystem, {
+          get(target, property) {
+            if (property === "lstat") {
+              return (candidate: string) => {
+                if (candidate === credentialPath) credentialTouches += 1;
+                return target.lstat(candidate);
+              };
+            }
+            if (property === "open") {
+              return (
+                candidate: string,
+                options?: Parameters<FileSystem.FileSystem["open"]>[1],
+              ) => {
+                if (candidate === credentialPath) credentialTouches += 1;
+                return target.open(candidate, options);
+              };
+            }
+            return Reflect.get(target, property, target);
+          },
+        });
+        const usageAccess = yield* Ref.make(false);
+        const http = HttpClient.make(() =>
+          Effect.sync(() => {
+            httpCalls += 1;
+          }).pipe(Effect.andThen(Effect.die("unexpected HTTP request"))),
+        );
+        const config = decodeSettings({
+          source: "local",
+          commandPath: "generic-agent",
+          commandArgs: [],
+        });
+        expect(
+          AcpRegistryDriver.usage?.appliesToInstance?.({
+            instanceId: identity.instanceId,
+            config,
+            environment: {},
+            configured: true,
+          }),
+        ).toBe(false);
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId: ProviderInstanceId.make("acpRegistry_non_dsh_usage"),
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [
+            { name: DSH_HOME_ENV, value: home, sensitive: false },
+            { name: DSH_API_KEY_ENV, value: "sk-non-dsh-env-must-not-read", sensitive: true },
+          ],
+          usageAccess: Ref.get(usageAccess),
+          config,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, localReadyCatalog()),
+          Effect.provideService(FileSystem.FileSystem, wrappedFs),
+          Effect.provideService(HttpClient.HttpClient, http),
+        );
+        const snapshot = yield* instance.snapshot.refresh;
+        expect(snapshot.installed).toBe(true);
+        expect(snapshot.usageLimits).toBeUndefined();
+        yield* instance.snapshot.refreshUsage!();
+        expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect(httpCalls).toBe(0);
+        expect(credentialTouches).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "gates DSH official balance on usage access and clears it after authorization is revoked",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-dsh-" });
+        const credentialPath = path.join(home, ".credentials.yaml");
+        const syntheticKey = "sk-driver-synthetic-token_01";
+        yield* fileSystem.writeFileString(
+          credentialPath,
+          `version: 1\nrefs:\n  ${DSH_API_KEY_ENV}: "${syntheticKey}"\n`,
+        );
+        let credentialTouches = 0;
+        const wrappedFs: FileSystem.FileSystem = new Proxy(fileSystem, {
+          get(target, property) {
+            if (property === "lstat") {
+              return (candidate: string) => {
+                if (candidate === credentialPath) credentialTouches += 1;
+                return target.lstat(candidate);
+              };
+            }
+            if (property === "open") {
+              return (
+                candidate: string,
+                options?: Parameters<FileSystem.FileSystem["open"]>[1],
+              ) => {
+                if (candidate === credentialPath) credentialTouches += 1;
+                return target.open(candidate, options);
+              };
+            }
+            return Reflect.get(target, property, target);
+          },
+        });
+        const usageAccess = yield* Ref.make(false);
+        const requests: Array<{
+          readonly url: string;
+          readonly authorization: string | undefined;
+        }> = [];
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push({
+              url: request.url,
+              authorization: request.headers.authorization,
+            });
+            return new Response(
+              JSON.stringify({
+                is_available: true,
+                balance_infos: [
+                  {
+                    currency: "CNY",
+                    total_balance: "12.3450",
+                    granted_balance: "2.00",
+                    topped_up_balance: "10.3450",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+        );
+        const config = decodeSettings({
+          source: "local",
+          commandPath: "dsh",
+          commandArgs: [],
+        });
+        expect(
+          AcpRegistryDriver.usage?.appliesToInstance?.({
+            instanceId: identity.instanceId,
+            config,
+            environment: {},
+            configured: true,
+          }),
+        ).toBe(true);
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId: ProviderInstanceId.make("acpRegistry_dsh_usage"),
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [
+            { name: DSH_HOME_ENV, value: home, sensitive: false },
+            { name: DSH_API_KEY_ENV, value: "sk-env-fallback-not-used", sensitive: true },
+          ],
+          usageAccess: Ref.get(usageAccess),
+          config,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, localReadyCatalog()),
+          Effect.provideService(FileSystem.FileSystem, wrappedFs),
+          Effect.provideService(HttpClient.HttpClient, http),
+        );
+
+        const unauthorized = yield* instance.snapshot.refresh;
+        expect(unauthorized.installed).toBe(true);
+        expect(unauthorized.usageLimits).toMatchObject({
+          windows: [],
+          needsUsageAccess: true,
+          balance: {
+            source: "deepseekApiKey",
+            currency: "CNY",
+            status: "unavailable",
+            totalBalance: null,
+            toppedUpBalance: null,
+            grantedBalance: null,
+            updatedAt: null,
+            failure: "usageAccessRequired",
+          },
+        });
+        expect(requests).toHaveLength(0);
+        expect(credentialTouches).toBe(0);
+
+        yield* Ref.set(usageAccess, true);
+        yield* instance.snapshot.refreshUsage!();
+        const authorized = yield* instance.snapshot.getSnapshot;
+        expect(authorized.usageLimits?.needsUsageAccess).toBeUndefined();
+        expect(authorized.usageLimits?.balance).toMatchObject({
+          source: "deepseekApiKey",
+          currency: "CNY",
+          status: "fresh",
+          totalBalance: "12.3450",
+          toppedUpBalance: "10.3450",
+          grantedBalance: "2.00",
+        });
+        expect(authorized.usageLimits?.balance?.failure).toBeUndefined();
+        expect(requests).toEqual([
+          {
+            url: "https://api.deepseek.com/user/balance",
+            authorization: `Bearer ${syntheticKey}`,
+          },
+        ]);
+        expect(credentialTouches).toBeGreaterThan(0);
+        const credentialTouchesAfterGrant = credentialTouches;
+
+        yield* Ref.set(usageAccess, false);
+        yield* instance.snapshot.refreshUsage!();
+        const revoked = yield* instance.snapshot.getSnapshot;
+        expect(revoked.usageLimits).toMatchObject({
+          windows: [],
+          needsUsageAccess: true,
+          balance: {
+            status: "unavailable",
+            totalBalance: null,
+            toppedUpBalance: null,
+            grantedBalance: null,
+            updatedAt: null,
+            failure: "usageAccessRequired",
+          },
+        });
+        expect(requests).toHaveLength(1);
+        expect(credentialTouches).toBe(credentialTouchesAfterGrant);
+
+        yield* Ref.set(usageAccess, true);
+        yield* instance.snapshot.refreshUsage!();
+        const reauthorized = yield* instance.snapshot.getSnapshot;
+        expect(reauthorized.usageLimits?.balance).toMatchObject({
+          status: "fresh",
+          totalBalance: "12.3450",
+        });
+        expect(reauthorized.usageLimits?.needsUsageAccess).toBeUndefined();
+        expect(requests).toHaveLength(2);
       }),
   );
 });

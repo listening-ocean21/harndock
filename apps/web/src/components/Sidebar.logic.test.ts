@@ -19,6 +19,7 @@ import {
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
+  resolveAdjacentThreadId,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
   sidebarMarkerId,
@@ -33,6 +34,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  groupSidebarThreadsByProviderAndProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -419,6 +421,66 @@ describe("resolveSidebarSweepKeys", () => {
   });
 });
 
+describe("resolveAdjacentThreadId", () => {
+  it("cycles between visible rows around the current row", () => {
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["first", "second", "third"],
+        currentThreadId: "second",
+        direction: "next",
+      }),
+    ).toBe("third");
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["first", "second", "third"],
+        currentThreadId: "second",
+        direction: "previous",
+      }),
+    ).toBe("first");
+  });
+
+  it("falls back to visible edges when collapse hides the current row", () => {
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["visible-first", "visible-last"],
+        currentThreadId: "hidden",
+        direction: "next",
+      }),
+    ).toBe("visible-first");
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["visible-first", "visible-last"],
+        currentThreadId: "hidden",
+        direction: "previous",
+      }),
+    ).toBe("visible-last");
+  });
+
+  it("returns null when no other visible row can be chosen", () => {
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: [],
+        currentThreadId: null,
+        direction: "next",
+      }),
+    ).toBeNull();
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["only"],
+        currentThreadId: "only",
+        direction: "next",
+      }),
+    ).toBeNull();
+    expect(
+      resolveAdjacentThreadId({
+        threadIds: ["only"],
+        currentThreadId: "only",
+        direction: "previous",
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("navigation after parking a thread", () => {
   it.each([
     ["settle", "settled", null, "thread", true],
@@ -686,23 +748,33 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
-      it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
-        const collapsed = (open: string): readonly SidebarListItem[] => [
+      it("drops threads into a collapsed group that shows only its heading", () => {
+        const collapsed: readonly SidebarListItem[] = [
           marker("pinned-divider"),
           row("above", "active"),
           heading("A", true),
-          ...["one", "two", "three"].map((key) => member(key, "A", key !== open)),
+          ...["one", "two", "three"].map((key) => member(key, "A", true)),
           row("below", "active"),
         ];
-        // Below the visible row, the drop lands past the hidden rows that follow it.
-        expect(resolveSidebarDropTarget(collapsed("two"), "above", "two")).toMatchObject({
-          group: null,
-          activeOrder: ["one", "two", "three", "above", "below"],
+        expect(resolveSidebarDropTarget(collapsed, "above", "heading:A")).toMatchObject({
+          group: "A",
+          activeOrder: ["above", "one", "two", "three", "below"],
         });
-        // Up onto a collapsed heading, the drop joins the group even with the open thread visible.
-        expect(resolveSidebarDropTarget(collapsed("three"), "below", "heading:A")).toMatchObject({
+        expect(resolveSidebarDropTarget(collapsed, "below", "heading:A")).toMatchObject({
           group: "A",
           activeOrder: ["above", "below", "one", "two", "three"],
+        });
+        const twoGroups: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("A", true),
+          ...["one", "two", "three"].map((key) => member(key, "A", true)),
+          heading("B"),
+          member("b1", "B"),
+          row("below", "active"),
+        ];
+        expect(resolveSidebarDropTarget(twoGroups, "heading:A", "heading:B")).toMatchObject({
+          group: "A",
+          activeOrder: ["b1", "one", "two", "three", "below"],
         });
       });
 
@@ -1068,6 +1140,276 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "t3code", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
+  });
+});
+
+describe("groupSidebarThreadsByProviderAndProject", () => {
+  const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+  const t3code = ProjectId.make("t3code");
+  const t3codeRemote = ProjectId.make("t3code-remote");
+  const fleet = ProjectId.make("fleet");
+  const notes = ProjectId.make("notes");
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claude");
+  const groups = [
+    {
+      projectKey: "t3code",
+      memberProjectRefs: [
+        { environmentId: localEnvironmentId, projectId: t3code },
+        { environmentId: remoteEnvironmentId, projectId: t3codeRemote },
+      ],
+    },
+    {
+      projectKey: "fleet",
+      memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: fleet }],
+    },
+    {
+      projectKey: "notes",
+      memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: notes }],
+    },
+  ];
+  const thread = (input: {
+    id: string;
+    environmentId?: EnvironmentId;
+    projectId?: ProjectId;
+    instanceId?: ProviderInstanceId;
+    runtimeInstanceId?: ProviderInstanceId;
+  }) => {
+    const instanceId = input.instanceId ?? codex;
+    return {
+      id: input.id,
+      environmentId: input.environmentId ?? localEnvironmentId,
+      projectId: input.projectId ?? t3code,
+      modelSelection: { instanceId },
+      runtime:
+        input.runtimeInstanceId === undefined
+          ? null
+          : { providerInstanceId: input.runtimeInstanceId },
+    };
+  };
+
+  it("groups all statuses by environment-scoped provider and keeps every applicable folder", () => {
+    const threads = [
+      thread({ id: "pinned", instanceId: claude }),
+      thread({ id: "active", instanceId: claude }),
+      thread({ id: "working", instanceId: claude }),
+      thread({ id: "snoozed", instanceId: claude }),
+      thread({ id: "settled", instanceId: claude }),
+      thread({ id: "orphan", projectId: ProjectId.make("deleted"), instanceId: claude }),
+      thread({ id: "remote", environmentId: remoteEnvironmentId, projectId: t3codeRemote }),
+      thread({ id: "fleet-thread", projectId: fleet }),
+    ];
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups,
+      threads,
+      providerOrder: [
+        `${localEnvironmentId}:${claude}`,
+        `${localEnvironmentId}:${codex}`,
+        `${remoteEnvironmentId}:${codex}`,
+        `${localEnvironmentId}:${ProviderInstanceId.make("unused")}`,
+        `${localEnvironmentId}:${claude}`,
+      ],
+      keepEmpty: () => true,
+    });
+    const summarize = (provider: (typeof result.providers)[number]) => ({
+      providerKey: provider.providerKey,
+      environmentId: provider.environmentId,
+      instanceId: provider.instanceId,
+      folders: provider.folders.map((folder) => ({
+        projectKey: folder.group.projectKey,
+        environmentId: folder.environmentId,
+        projectId: folder.projectId,
+        threads: folder.threads.map((entry) => entry.id),
+      })),
+      ungroupedThreads: provider.ungroupedThreads.map((entry) => entry.id),
+      threadCount: provider.threadCount,
+    });
+    expect(result.providers.map(summarize)).toEqual([
+      {
+        providerKey: `${localEnvironmentId}:${claude}`,
+        environmentId: localEnvironmentId,
+        instanceId: claude,
+        folders: [
+          {
+            projectKey: "t3code",
+            environmentId: localEnvironmentId,
+            projectId: t3code,
+            threads: ["pinned", "active", "working", "snoozed", "settled"],
+          },
+          {
+            projectKey: "fleet",
+            environmentId: localEnvironmentId,
+            projectId: fleet,
+            threads: [],
+          },
+          {
+            projectKey: "notes",
+            environmentId: localEnvironmentId,
+            projectId: notes,
+            threads: [],
+          },
+        ],
+        ungroupedThreads: ["orphan"],
+        threadCount: 6,
+      },
+      {
+        providerKey: `${localEnvironmentId}:${codex}`,
+        environmentId: localEnvironmentId,
+        instanceId: codex,
+        folders: [
+          {
+            projectKey: "t3code",
+            environmentId: localEnvironmentId,
+            projectId: t3code,
+            threads: [],
+          },
+          {
+            projectKey: "fleet",
+            environmentId: localEnvironmentId,
+            projectId: fleet,
+            threads: ["fleet-thread"],
+          },
+          {
+            projectKey: "notes",
+            environmentId: localEnvironmentId,
+            projectId: notes,
+            threads: [],
+          },
+        ],
+        ungroupedThreads: [],
+        threadCount: 1,
+      },
+      {
+        providerKey: `${remoteEnvironmentId}:${codex}`,
+        environmentId: remoteEnvironmentId,
+        instanceId: codex,
+        folders: [
+          {
+            projectKey: "t3code",
+            environmentId: remoteEnvironmentId,
+            projectId: t3codeRemote,
+            threads: ["remote"],
+          },
+        ],
+        ungroupedThreads: [],
+        threadCount: 1,
+      },
+    ]);
+    expect(result.emptyFolders).toEqual([]);
+  });
+
+  it("prefers the runtime provider over model selection and appends unknown providers", () => {
+    const switched = {
+      ...thread({ id: "switched", instanceId: codex }),
+      runtime: { providerInstanceId: claude },
+    };
+    const unknown = thread({ id: "unknown", instanceId: ProviderInstanceId.make("dsh") });
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups,
+      threads: [unknown, switched],
+      providerOrder: [`${localEnvironmentId}:${claude}`, `${localEnvironmentId}:${codex}`],
+      keepEmpty: () => false,
+    });
+    expect(result.providers.map((provider) => provider.providerKey)).toEqual([
+      `${localEnvironmentId}:${claude}`,
+      `${localEnvironmentId}:dsh`,
+    ]);
+    expect(result.providers[0]?.folders[0]?.threads.map((entry) => entry.id)).toEqual(["switched"]);
+  });
+
+  it("returns root-level folder copies for environments no provider owns", () => {
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups,
+      threads: [thread({ id: "a" })],
+      keepEmpty: () => true,
+    });
+    expect(result.providers.map((provider) => provider.providerKey)).toEqual([
+      `${localEnvironmentId}:${codex}`,
+    ]);
+    expect(result.providers[0]?.folders.map((folder) => folder.group.projectKey)).toEqual([
+      "t3code",
+      "fleet",
+      "notes",
+    ]);
+    expect(
+      result.emptyFolders.map((folder) => ({
+        projectKey: folder.group.projectKey,
+        environmentId: folder.environmentId,
+        projectId: folder.projectId,
+      })),
+    ).toEqual([
+      {
+        projectKey: "t3code",
+        environmentId: remoteEnvironmentId,
+        projectId: t3codeRemote,
+      },
+    ]);
+  });
+
+  it("returns one root copy per environment when no providers or threads exist", () => {
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups,
+      threads: [],
+      keepEmpty: () => true,
+    });
+    expect(result.providers).toEqual([]);
+    expect(
+      result.emptyFolders.map((folder) => [folder.group.projectKey, folder.environmentId]),
+    ).toEqual([
+      ["t3code", localEnvironmentId],
+      ["t3code", remoteEnvironmentId],
+      ["fleet", localEnvironmentId],
+      ["notes", localEnvironmentId],
+    ]);
+  });
+
+  it("drops empty folders when keepEmpty rejects them", () => {
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups,
+      threads: [thread({ id: "a" })],
+      keepEmpty: () => false,
+    });
+    expect(result.providers[0]?.folders.map((folder) => folder.group.projectKey)).toEqual([
+      "t3code",
+    ]);
+    expect(result.emptyFolders).toEqual([]);
+  });
+
+  it("groups 100 folders across 20 providers and 10,000 threads without duplicating work", () => {
+    const scaleGroups = Array.from({ length: 100 }, (_, index) => {
+      const projectId = ProjectId.make(`scale-project-${index}`);
+      return {
+        projectKey: `scale-project-${index}`,
+        memberProjectRefs: [{ environmentId: localEnvironmentId, projectId }],
+      };
+    });
+    const scaleProviders = Array.from({ length: 20 }, (_, index) =>
+      ProviderInstanceId.make(`scale-provider-${index}`),
+    );
+    const scaleThreads = Array.from({ length: 10_000 }, (_, index) => {
+      const projectIndex = index % 100;
+      return {
+        id: `scale-thread-${index}`,
+        environmentId: localEnvironmentId,
+        projectId: scaleGroups[projectIndex]!.memberProjectRefs[0]!.projectId,
+        modelSelection: { instanceId: scaleProviders[index % 20]! },
+        runtime: null,
+      };
+    });
+    const startedAt = performance.now();
+    const result = groupSidebarThreadsByProviderAndProject({
+      groups: scaleGroups,
+      threads: scaleThreads,
+      keepEmpty: () => true,
+    });
+    const elapsedMs = performance.now() - startedAt;
+    expect(result.providers).toHaveLength(20);
+    expect(result.providers.every((provider) => provider.folders.length === 100)).toBe(true);
+    expect(result.providers.reduce((total, provider) => total + provider.threadCount, 0)).toBe(
+      10_000,
+    );
+    expect(result.emptyFolders).toEqual([]);
+    expect(elapsedMs).toBeLessThan(500);
   });
 });
 

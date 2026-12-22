@@ -1,6 +1,8 @@
 import type {
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  ServerProviderUsageBalance,
+  ServerProviderUsageBalanceFailure,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -10,6 +12,8 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  formatUsageBalance,
+  hasDisplayableUsageLimits,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -21,6 +25,23 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+const GENERIC_BALANCE_FAILURE_NOTICE = "Could not retrieve the DeepSeek balance. Try again later.";
+const STALE_BALANCE_FALLBACK = "Showing the last successfully retrieved balance.";
+
+const BALANCE_FAILURE_COPY: Readonly<Record<ServerProviderUsageBalanceFailure, string | Msg>> = {
+  usageAccessRequired: msg("Allow usage access to show this agent's limits."),
+  credentialMissing: msg(
+    "No DeepSeek API key was found. Add DEEPSEEK_OFFICIAL_API_KEY to your DSH credentials or environment.",
+  ),
+  credentialInvalid: msg(
+    "The DeepSeek API key could not be used. Fix or replace DEEPSEEK_OFFICIAL_API_KEY in your DSH credentials or environment.",
+  ),
+  requestFailed: msg("Could not retrieve the DeepSeek balance. Try again later."),
+  invalidResponse: msg("The DeepSeek balance response was invalid. Try again later."),
+};
+
+const STALE_BALANCE_PREFIX = msg("Showing the last successfully retrieved balance.");
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
   Record<string, { readonly label: string | Msg; readonly description: string }>
@@ -58,6 +79,63 @@ export function collectExternalUsageLinks(presentations: LimitPresentations, res
   );
 }
 
+function resolveBalanceCopy(message: string | Msg, fallback: string, resolve: M): string {
+  try {
+    const resolved = resolve(message);
+    return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** @public */
+export function usageBalanceFailureNotice(failure: unknown, resolve: M = mSource): string {
+  const copy =
+    typeof failure === "string" && Object.hasOwn(BALANCE_FAILURE_COPY, failure)
+      ? BALANCE_FAILURE_COPY[failure as ServerProviderUsageBalanceFailure]
+      : undefined;
+  return copy === undefined
+    ? GENERIC_BALANCE_FAILURE_NOTICE
+    : resolveBalanceCopy(copy, GENERIC_BALANCE_FAILURE_NOTICE, resolve);
+}
+
+export interface UsageBalancePresentation {
+  readonly status: ServerProviderUsageBalance["status"];
+  readonly total: string | null;
+  readonly toppedUp: string | null;
+  readonly granted: string | null;
+  readonly updatedAt: string | null;
+  readonly notice: string | null;
+}
+
+/** @public */
+export function usageBalancePresentation(
+  limits: ServerProviderUsageLimits,
+  resolve: M = mSource,
+): UsageBalancePresentation | null {
+  const balance = limits.balance;
+  if (balance === undefined) return null;
+  const hideAmounts = limits.needsUsageAccess === true || balance.status === "unavailable";
+  const format = (amount: string | null) =>
+    hideAmounts || amount === null ? null : formatUsageBalance(amount, balance.currency);
+  return {
+    status: balance.status,
+    total: format(balance.totalBalance),
+    toppedUp: format(balance.toppedUpBalance),
+    granted: format(balance.grantedBalance),
+    updatedAt: hideAmounts ? null : balance.updatedAt,
+    notice: limitsNotice(limits, resolve),
+  };
+}
+
+function usageBalanceNotice(balance: ServerProviderUsageBalance, resolve: M): string | null {
+  if (balance.status === "fresh") return null;
+  const failure = usageBalanceFailureNotice(balance.failure, resolve);
+  if (balance.status === "unavailable") return failure;
+  const stale = resolveBalanceCopy(STALE_BALANCE_PREFIX, STALE_BALANCE_FALLBACK, resolve);
+  return `${stale} ${failure}`;
+}
+
 /** @public */
 export function limitsNotice(
   limits: ServerProviderUsageLimits,
@@ -65,6 +143,9 @@ export function limitsNotice(
 ): string | null {
   if (limits.needsUsageAccess) {
     return resolve(msg("Allow usage access to show this agent's limits."));
+  }
+  if (limits.balance !== undefined) {
+    return usageBalanceNotice(limits.balance, resolve);
   }
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
@@ -89,14 +170,16 @@ export function collectLimitNotices(
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
+      if (!limits) continue;
+      if (!limits.needsUsageAccess && hasDisplayableUsageLimits(limits)) continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
-        limits?.unavailable?.reason === "unsupported" &&
+        limits.unavailable?.reason === "unsupported" &&
         (!limits.unavailable.message || limits.externalUsage)
       ) {
         continue;
       }
-      const notice = limits ? limitsNotice(limits, resolve) : null;
+      const notice = limitsNotice(limits, resolve);
       const name = provider.displayName?.trim() || String(provider.driver);
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }

@@ -94,7 +94,11 @@ export interface ProviderUsageScan {
   readonly status?: UsageSource["status"];
   readonly message?: string;
   readonly files:
-    | readonly { readonly path: string; readonly records: readonly UsageRecord[] }[]
+    | readonly {
+        readonly path: string;
+        readonly records: readonly UsageRecord[];
+        readonly malformedRecords?: readonly number[];
+      }[]
     | null;
   readonly refreshing?: true;
 }
@@ -125,6 +129,7 @@ export type ProviderUsageReader<Config, R> =
   | (ProviderUsageRateModel & {
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
+      readonly appliesToInstance?: (instance: ProviderUsageInstance<Config>) => boolean;
       readonly format: TranscriptUsageFormat<unknown>;
       readonly resolveServiceTiers?: (
         records: readonly UsageRecord[],
@@ -148,6 +153,7 @@ export type ProviderUsageReader<Config, R> =
   | (ProviderUsageRateModel & {
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
+      readonly appliesToInstance?: (instance: ProviderUsageInstance<Config>) => boolean;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
       readonly scan: (
         input: ProviderUsageScanInput<Config>,

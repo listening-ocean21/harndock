@@ -748,7 +748,7 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
-    return yield* Effect.forEach(
+    const instances = yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           usageInstanceEnabled(instance) &&
@@ -769,6 +769,10 @@ export const make = Effect.gen(function* () {
         return instanceConfig;
       }),
     );
+    const appliesToInstance = driver.usage?.appliesToInstance;
+    return appliesToInstance === undefined
+      ? instances
+      : instances.filter((instance) => appliesToInstance(instance));
   });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
@@ -1754,7 +1758,11 @@ export const make = Effect.gen(function* () {
                   : Effect.succeed<[string, string | undefined]>([volumeId, undefined]),
                 ([resolved, sourceId]): ScannedDir => ({
                   ...source,
-                  files: source.files?.map((file) => ({ ...file, malformedRecords: [] })) ?? null,
+                  files:
+                    source.files?.map((file) => ({
+                      ...file,
+                      malformedRecords: file.malformedRecords ?? [],
+                    })) ?? null,
                   provider: reader.provider,
                   volumeId: resolved,
                   ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),

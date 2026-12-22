@@ -24,6 +24,8 @@ const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL ===
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+// Antigravity 1.6.1 can publish a previous model update while the next write is in flight.
+const antigravityStaleConfigUpdate = process.env.T3_ACP_ANTIGRAVITY_STALE_CONFIG_UPDATE === "1";
 // Google-account agy can answer a reopened session without its model list.
 const loadOmitsConfigOptions = process.env.T3_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
 let resumesOmittingConfigOptions = Number(process.env.T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
@@ -864,6 +866,7 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleSetSessionConfigOption((request) =>
     Effect.gen(function* () {
+      const modelBeforeWrite = currentModelId;
       if (holdSetConfigOptionUntilLoadReply) {
         // Like an agent that serves requests in order: the delayed load reply
         // goes out first, then this one.
@@ -902,6 +905,21 @@ const program = Effect.gen(function* () {
       }
       if (request.configId === "fast") {
         currentFast = request.value === true || request.value === "true";
+      }
+      if (
+        antigravityStaleConfigUpdate &&
+        request.configId === "model" &&
+        request.value === "gemini-test-high"
+      ) {
+        currentModelId = modelBeforeWrite;
+        yield* agent.client.sessionUpdate({
+          sessionId: request.sessionId,
+          update: {
+            sessionUpdate: "config_option_update",
+            configOptions: configOptions(),
+          },
+        });
+        currentModelId = request.value;
       }
       return {
         configOptions: configOptions(),

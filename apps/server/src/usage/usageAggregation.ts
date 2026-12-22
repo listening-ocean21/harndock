@@ -97,6 +97,12 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+const MAX_SAFE_AMOUNT = Number.MAX_SAFE_INTEGER;
+
+function saturatingAdd(left: number, right: number): number {
+  const sum = left + right;
+  return sum > MAX_SAFE_AMOUNT ? MAX_SAFE_AMOUNT : sum < -MAX_SAFE_AMOUNT ? -MAX_SAFE_AMOUNT : sum;
+}
 
 interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
@@ -345,12 +351,21 @@ function accumulateRecord(
   const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
 
   const totals = bucket.totals;
-  totals.uncachedInputTokens += record.totals.uncachedInputTokens;
-  totals.cachedInputTokens += record.totals.cachedInputTokens;
-  totals.cacheCreationTokens += record.totals.cacheCreationTokens;
-  totals.outputTokens += record.totals.outputTokens;
-  totals.reasoningTokens += record.totals.reasoningTokens;
-  bucket.costUsd += priced.costUsd;
+  totals.uncachedInputTokens = saturatingAdd(
+    totals.uncachedInputTokens,
+    record.totals.uncachedInputTokens,
+  );
+  totals.cachedInputTokens = saturatingAdd(
+    totals.cachedInputTokens,
+    record.totals.cachedInputTokens,
+  );
+  totals.cacheCreationTokens = saturatingAdd(
+    totals.cacheCreationTokens,
+    record.totals.cacheCreationTokens,
+  );
+  totals.outputTokens = saturatingAdd(totals.outputTokens, record.totals.outputTokens);
+  totals.reasoningTokens = saturatingAdd(totals.reasoningTokens, record.totals.reasoningTokens);
+  bucket.costUsd = saturatingAdd(bucket.costUsd, priced.costUsd);
   if (priced.categoryCostUsd !== null) {
     const sum = bucket.categoryCostUsd;
     const add = priced.categoryCostUsd;
@@ -358,29 +373,40 @@ function accumulateRecord(
       sum === null
         ? add
         : {
-            input: sum.input + add.input,
-            cacheRead: sum.cacheRead + add.cacheRead,
-            cacheWrite: sum.cacheWrite + add.cacheWrite,
-            output: sum.output + add.output,
+            input: saturatingAdd(sum.input, add.input),
+            cacheRead: saturatingAdd(sum.cacheRead, add.cacheRead),
+            cacheWrite: saturatingAdd(sum.cacheWrite, add.cacheWrite),
+            output: saturatingAdd(sum.output, add.output),
           };
   }
-  if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
-  if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
-  bucket.speedPremiumUsd += priced.speedPremiumUsd;
+  if (record.speed === "fast")
+    bucket.fastCostUsd = saturatingAdd(bucket.fastCostUsd, priced.costUsd);
+  if (record.speed === "ultrafast")
+    bucket.ultrafastCostUsd = saturatingAdd(bucket.ultrafastCostUsd, priced.costUsd);
+  bucket.speedPremiumUsd = saturatingAdd(bucket.speedPremiumUsd, priced.speedPremiumUsd);
   if (priced.cacheSavingsUsd !== null) {
-    bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
-    bucket.pricedCachedInputTokens += record.totals.cachedInputTokens;
+    bucket.cacheSavingsUsd = saturatingAdd(bucket.cacheSavingsUsd, priced.cacheSavingsUsd);
+    bucket.pricedCachedInputTokens = saturatingAdd(
+      bucket.pricedCachedInputTokens,
+      record.totals.cachedInputTokens,
+    );
   }
-  bucket.records += 1;
+  bucket.records = saturatingAdd(bucket.records, 1);
   if (priced.costSource === "unpriced") {
-    bucket.unpricedRecords += 1;
-    bucket.unpricedTokens +=
-      record.totals.uncachedInputTokens +
-      record.totals.cachedInputTokens +
-      record.totals.cacheCreationTokens +
-      record.totals.outputTokens;
+    bucket.unpricedRecords = saturatingAdd(bucket.unpricedRecords, 1);
+    bucket.unpricedTokens = saturatingAdd(
+      bucket.unpricedTokens,
+      saturatingAdd(
+        saturatingAdd(
+          saturatingAdd(record.totals.uncachedInputTokens, record.totals.cachedInputTokens),
+          record.totals.cacheCreationTokens,
+        ),
+        record.totals.outputTokens,
+      ),
+    );
   }
-  if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  if (priced.costSource === "providerReported")
+    bucket.providerReportedRecords = saturatingAdd(bucket.providerReportedRecords, 1);
 }
 
 export interface AggregateResult {
@@ -542,12 +568,21 @@ export class UsageAggregator {
     }
     const bucket = this.#bucketFor(entry.day, -1, entry.provider, entry.model, sourcePath ?? "");
     const totals = bucket.totals;
-    totals.uncachedInputTokens += entry.totals.uncachedInputTokens;
-    totals.cachedInputTokens += entry.totals.cachedInputTokens;
-    totals.cacheCreationTokens += entry.totals.cacheCreationTokens;
-    totals.outputTokens += entry.totals.outputTokens;
-    totals.reasoningTokens += entry.totals.reasoningTokens;
-    bucket.costUsd += entry.costUsd;
+    totals.uncachedInputTokens = saturatingAdd(
+      totals.uncachedInputTokens,
+      entry.totals.uncachedInputTokens,
+    );
+    totals.cachedInputTokens = saturatingAdd(
+      totals.cachedInputTokens,
+      entry.totals.cachedInputTokens,
+    );
+    totals.cacheCreationTokens = saturatingAdd(
+      totals.cacheCreationTokens,
+      entry.totals.cacheCreationTokens,
+    );
+    totals.outputTokens = saturatingAdd(totals.outputTokens, entry.totals.outputTokens);
+    totals.reasoningTokens = saturatingAdd(totals.reasoningTokens, entry.totals.reasoningTokens);
+    bucket.costUsd = saturatingAdd(bucket.costUsd, entry.costUsd);
     if (entry.categoryCostUsd !== null) {
       const sum = bucket.categoryCostUsd;
       const add = entry.categoryCostUsd;
@@ -555,21 +590,27 @@ export class UsageAggregator {
         sum === null
           ? add
           : {
-              input: sum.input + add.input,
-              cacheRead: sum.cacheRead + add.cacheRead,
-              cacheWrite: sum.cacheWrite + add.cacheWrite,
-              output: sum.output + add.output,
+              input: saturatingAdd(sum.input, add.input),
+              cacheRead: saturatingAdd(sum.cacheRead, add.cacheRead),
+              cacheWrite: saturatingAdd(sum.cacheWrite, add.cacheWrite),
+              output: saturatingAdd(sum.output, add.output),
             };
     }
-    bucket.fastCostUsd += entry.fastCostUsd;
-    bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
-    bucket.speedPremiumUsd += entry.speedPremiumUsd;
-    bucket.cacheSavingsUsd += entry.cacheSavingsUsd;
-    bucket.pricedCachedInputTokens += entry.pricedCachedInputTokens;
-    bucket.records += entry.records;
-    bucket.unpricedRecords += entry.unpricedRecords;
-    bucket.unpricedTokens += entry.unpricedTokens;
-    bucket.providerReportedRecords += entry.providerReportedRecords;
+    bucket.fastCostUsd = saturatingAdd(bucket.fastCostUsd, entry.fastCostUsd);
+    bucket.ultrafastCostUsd = saturatingAdd(bucket.ultrafastCostUsd, entry.ultrafastCostUsd);
+    bucket.speedPremiumUsd = saturatingAdd(bucket.speedPremiumUsd, entry.speedPremiumUsd);
+    bucket.cacheSavingsUsd = saturatingAdd(bucket.cacheSavingsUsd, entry.cacheSavingsUsd);
+    bucket.pricedCachedInputTokens = saturatingAdd(
+      bucket.pricedCachedInputTokens,
+      entry.pricedCachedInputTokens,
+    );
+    bucket.records = saturatingAdd(bucket.records, entry.records);
+    bucket.unpricedRecords = saturatingAdd(bucket.unpricedRecords, entry.unpricedRecords);
+    bucket.unpricedTokens = saturatingAdd(bucket.unpricedTokens, entry.unpricedTokens);
+    bucket.providerReportedRecords = saturatingAdd(
+      bucket.providerReportedRecords,
+      entry.providerReportedRecords,
+    );
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
     return true;
   }

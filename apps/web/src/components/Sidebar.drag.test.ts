@@ -16,11 +16,25 @@ import {
   type SidebarSection,
 } from "./Sidebar.logic";
 
-const thread = (key: string, section: SidebarSection): SidebarListItem => ({
+type ThreadListItem = Extract<SidebarListItem, { kind: "thread" }>;
+type GroupListItem = Extract<SidebarListItem, { kind: "group" }>;
+
+const thread = (
+  key: string,
+  section: SidebarSection,
+  extra: Partial<Omit<ThreadListItem, "kind" | "key" | "section">> = {},
+): SidebarListItem => ({
   kind: "thread",
   key,
   section,
+  ...extra,
 });
+const heading = (
+  key: string,
+  section: SidebarSection,
+  group: string,
+  extra: Partial<Omit<GroupListItem, "kind" | "key" | "section" | "group">> = {},
+): SidebarListItem => ({ kind: "group", key, section, group, rowKind: "group", ...extra });
 const marker = (marker: SidebarListMarker): SidebarListItem => ({ kind: "marker", marker });
 const pinnedHeader = marker("pinned-header");
 const divider = marker("pinned-divider");
@@ -33,20 +47,24 @@ function layout(
   over: string,
   scale = 1,
   cardHeight = 82,
+  rowHeight?: (item: SidebarListItem) => number | undefined,
 ) {
   let top = 100;
   const rects = items.map((item) => {
     const boundary =
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
+    const measured = rowHeight?.(item);
     const height =
-      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
-        ? 36 * scale
-        : item.kind === "thread"
-          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+      measured !== undefined
+        ? measured * scale
+        : item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+          ? 36 * scale
+          : item.kind === "thread"
+            ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+            : boundary
+              ? 24 * scale
+              : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;
@@ -66,13 +84,19 @@ function preview(
   active: string,
   over: string,
   scale = 1,
+  rowHeight?: (item: SidebarListItem) => number | undefined,
 ) {
   const strategy = createSidebarSortingStrategy(input);
-  const args = layout(input.items, active, over, scale);
+  const args = layout(input.items, active, over, scale, 82, rowHeight);
   return new Map(
     input.items.map((item, index) => [sidebarListItemId(item), strategy({ ...args, index })]),
   );
 }
+
+const rowHeightLookup =
+  (entries: Readonly<Record<string, number>>) =>
+  (item: SidebarListItem): number | undefined =>
+    item.kind === "marker" ? undefined : entries[item.key];
 
 describe("sidebar collision detection", () => {
   function collisionArgs(blockedAboveSource = false) {
@@ -451,7 +475,8 @@ describe("sidebar drag projection", () => {
     const input = { items, settledOrder: [], settledExpanded: true };
     // The card drops between the members: the heading and the first member close its gap.
     const joined = preview(input, "a", "g1");
-    expect(["heading", "g1", "g2"].map((id) => joined.get(id)?.y)).toEqual([-83, -83, 0]);
+    // The dropped card becomes a 36px outline member, so the rows after it rise by 46px.
+    expect(["heading", "g1", "g2"].map((id) => joined.get(id)?.y)).toEqual([-83, -83, -46]);
     // The heading drags both members above the card.
     const lifted = preview(input, "heading", "a");
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
@@ -479,6 +504,215 @@ describe("sidebar drag projection", () => {
       index < 5 ? rect : { ...rect, top: rect.top + 300, bottom: rect.bottom + 300 },
     );
     expect(strategy({ ...args, rects, index: 5 })?.y).toBe(0);
+  });
+});
+
+describe("mixed-height drag projection", () => {
+  const compactCard = (key: string, section: SidebarSection) =>
+    thread(key, section, { rowKind: "card-compact", cardKind: "card-compact" });
+  const card = (key: string, section: SidebarSection) =>
+    thread(key, section, { rowKind: "card", cardKind: "card" });
+  const outline = (
+    key: string,
+    section: SidebarSection,
+    group: string,
+    cardKind: "card" | "card-compact",
+  ) => thread(key, section, { group, rowKind: "outline", cardKind });
+  const slim = (key: string, section: SidebarSection, cardKind: "card" | "card-compact") =>
+    thread(key, section, { rowKind: "slim", cardKind });
+  const heights = (entries: Readonly<Record<string, number>>) => rowHeightLookup(entries);
+  const spine = [pinnedHeader, divider];
+
+  it("takes 82px from a provider card, not the neighbouring compact card or outline", () => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G"),
+      outline("o1", "active", "G", "card"),
+      outline("o2", "active", "G", "card"),
+      compactCard("compact", "active"),
+      card("provider", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "o1",
+      "compact",
+      1,
+      heights({ G: 36, o1: 54, o2: 54, compact: 58, provider: 82 }),
+    );
+    expect(result.get("o1")).toEqual(stationary);
+    expect(result.get("compact")?.y).toBe(-55);
+    expect(result.get("provider")?.y).toBe(28);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(28);
+  });
+
+  it("takes 58px for a compact destination, not the neighbouring provider card", () => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G"),
+      outline("o1", "active", "G", "card-compact"),
+      outline("o2", "active", "G", "card-compact"),
+      card("provider", "active"),
+      compactCard("compact", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "o1",
+      "provider",
+      1,
+      heights({ G: 36, o1: 54, o2: 54, provider: 82, compact: 58 }),
+    );
+    expect(result.get("o1")).toEqual(stationary);
+    expect(result.get("provider")?.y).toBe(-55);
+    expect(result.get("compact")?.y).toBe(4);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(4);
+  });
+
+  it.each([
+    { name: "compact directory card", cardKind: "card-compact" as const, height: 58 },
+    { name: "provider card", cardKind: "card" as const, height: 82 },
+  ])("uses the destination $name height when a settled slim row enters Active", (row) => {
+    const items = [
+      ...spine,
+      thread("target", "active", { rowKind: row.cardKind, cardKind: row.cardKind }),
+      settledHeader,
+      slim("s1", "settled", row.cardKind),
+      slim("s2", "settled", row.cardKind),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "s1",
+      "target",
+      1,
+      heights({ target: row.height, s1: 36, s2: 36 }),
+    );
+    expect(result.get("s1")).toEqual(stationary);
+    expect(result.get("target")?.y).toBe(row.height + 1);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(row.height + 1);
+    expect(result.get("s2")?.y).toBe(row.height - 36);
+  });
+
+  it("drops an outline row out of its group using the destination compact card height", () => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G"),
+      outline("o1", "active", "G", "card-compact"),
+      compactCard("compact", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "o1",
+      "compact",
+      1,
+      heights({ G: 36, o1: 54, compact: 58 }),
+    );
+    expect(result.get("compact")?.y).toBe(-92);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(-33);
+  });
+
+  it.each([
+    { name: "meta line", height: 54, memberOffset: 55, settledOffset: -4 },
+    { name: "frameless", height: 36, memberOffset: 37, settledOffset: -22 },
+  ])("joins an expanded group using the measured $name outline height", (row) => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G"),
+      outline("o1", "active", "G", "card-compact"),
+      compactCard("compact", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "compact",
+      "o1",
+      1,
+      heights({ G: 36, o1: row.height, compact: 58 }),
+    );
+    expect(result.get("compact")).toEqual(stationary);
+    expect(result.get("o1")?.y).toBe(row.memberOffset);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(row.settledOffset);
+  });
+
+  it("finds the nearest same-kind row in the drag direction when over the pinned header", () => {
+    const items = [
+      pinnedHeader,
+      card("provider", "pinned"),
+      compactCard("compact", "pinned"),
+      divider,
+      settledHeader,
+      slim("s", "settled", "card-compact"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "s",
+      sidebarMarkerId("pinned-header"),
+      1,
+      heights({ provider: 82, compact: 58, s: 36 }),
+    );
+    expect(result.get("provider")?.y).toBe(59);
+    expect(result.get("compact")?.y).toBe(59);
+    expect(result.get(sidebarMarkerId("pinned-divider"))?.y).toBe(59);
+  });
+
+  it.each([
+    { name: "compact directory card", cardKind: "card-compact" as const, height: 58 },
+    { name: "provider card", cardKind: "card" as const, height: 82 },
+  ])("falls back to the scaled $name height when Pinned has no rows", (row) => {
+    const items = [pinnedHeader, divider, settledHeader, slim("s", "settled", row.cardKind)];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "s",
+      sidebarMarkerId("pinned-header"),
+      1,
+      heights({ s: 36 }),
+    );
+    expect(result.get("s")).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("pinned-divider"))?.y).toBe(row.height + 1);
+  });
+
+  it("uses zero height when a thread drops into a collapsed group", () => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G", { collapsed: true }),
+      compactCard("compact", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "compact",
+      "G",
+      1,
+      heights({ G: 36, compact: 58 }),
+    );
+    expect(result.get("compact")).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(-58);
+  });
+
+  it("waits for measurement instead of borrowing another group's outline height", () => {
+    const items = [
+      ...spine,
+      heading("G", "active", "G"),
+      heading("H", "active", "H"),
+      outline("h1", "active", "H", "card-compact"),
+      compactCard("compact", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: true },
+      "compact",
+      "G",
+      1,
+      heights({ G: 36, H: 36, h1: 54, compact: 58 }),
+    );
+    for (const transform of result.values()) expect(transform).toEqual(stationary);
   });
 });
 

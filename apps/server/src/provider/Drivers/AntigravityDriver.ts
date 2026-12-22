@@ -946,7 +946,7 @@ export const AntigravityDriver: ProviderDriver<
       started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
       runtime: Pick<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
-        "getEvents" | "drainEvents" | "setModel"
+        "getEvents" | "drainEvents" | "setConfigOption"
       >,
     ) {
       yield* provider.onSessionStarted(started);
@@ -964,15 +964,27 @@ export const AntigravityDriver: ProviderDriver<
       }).pipe(Effect.forkScoped);
       // Thinking levels differ per model and are reported only for the selected one.
       const configOptions = started.sessionSetupResult.configOptions ?? [];
-      const current = configOptions.find((option) => option.id === "model")?.currentValue;
+      const modelOption = configOptions.find((option) => option.id === "model");
+      const current = modelOption?.currentValue;
       const otherModels = antigravityModelOptions(configOptions).filter(
         (model) => model.value !== current,
       );
       if (typeof current === "string" && otherModels.length > 0) {
-        for (const model of otherModels) {
-          yield* runtime.setModel(model.value).pipe(Effect.ignore);
+        for (const model of [...otherModels.map((entry) => entry.value), current]) {
+          const response = yield* runtime
+            .setConfigOption(modelOption?.id ?? "model", model, { resendCurrentValue: true })
+            .pipe(
+              Effect.match({
+                onFailure: () => undefined,
+                onSuccess: (value) => value,
+              }),
+            );
+          if (response?.configOptions !== undefined) {
+            yield* provider.onConfigOptionsUpdated(response.configOptions, {
+              fromCatalogProbe: true,
+            });
+          }
         }
-        yield* runtime.setModel(current).pipe(Effect.ignore);
       }
       yield* runtime.drainEvents;
     }, Effect.scoped);

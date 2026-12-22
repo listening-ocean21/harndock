@@ -25,6 +25,7 @@ import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
+  type UsageLimitsProbe,
   usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
@@ -78,9 +79,10 @@ export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/Defe
 });
 
 type UsageLimitsProbeResult =
-  | ServerProvider["usageLimits"]
+  | UsageLimitsProbe
+  | undefined
   | {
-      readonly usageLimits: ServerProvider["usageLimits"];
+      readonly usageLimits: UsageLimitsProbe | undefined;
       readonly auth?: {
         readonly email?: string | undefined;
         readonly workspaceId?: string | undefined;
@@ -431,19 +433,30 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-        const complete = update.complete && update.windows.length > 0;
+        const replacesWindows = update.complete === true && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
-          ? previous?.needsUsageAccess
+          ? previous?.needsUsageAccess === true && update.balance === undefined
             ? previous
-            : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
-          : complete
-            ? makeUsageLimits(update)
+            : {
+                checkedAt: update.checkedAt,
+                windows: [],
+                needsUsageAccess: true as const,
+                ...(update.balance !== undefined && update.balance !== null
+                  ? { balance: update.balance }
+                  : {}),
+              }
+          : replacesWindows
+            ? makeUsageLimits({
+                checkedAt: update.checkedAt,
+                windows: update.windows,
+                balance: update.balance === undefined ? previous?.balance : update.balance,
+              })
             : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
-          (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
+          (label !== undefined || (replacesWindows && state.usageAuthLabel !== undefined)) &&
           label !== auth.label;
         if (usageLimits === state.snapshot.usageLimits && !relabel) {
           return [null, state] as const;
@@ -457,7 +470,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           {
             ...state,
             snapshot,
-            usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
+            usageAuthLabel: label ?? (replacesWindows ? null : state.usageAuthLabel),
           },
         ] as const;
       });
@@ -534,7 +547,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
           differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
       const usageLimits = probedSwitched
-        ? probed
+        ? resolveUsageLimitsAfterProbe({ published: undefined, probed })
         : resolveUsageLimitsAfterProbe({
             published: state.snapshot.usageLimits,
             probed,
@@ -629,9 +642,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const intervalUsageRead = (snapshot: ServerProvider) => {
     if (!snapshot.installed || snapshot.status !== "ready") return undefined;
     if (snapshot.auth.status !== "authenticated") return undefined;
-    if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
+    const limits = snapshot.usageLimits;
+    if (!limits || limits.needsUsageAccess) return undefined;
+    if (input.recoverUsageOnInterval && limits.unavailable?.reason === "probeFailed")
       return input.checkUsageLimits;
-    return snapshot.usageLimits?.windows.length ? input.refreshUsageOnInterval : undefined;
+    return limits.windows.length > 0 || limits.balance !== undefined
+      ? input.refreshUsageOnInterval
+      : undefined;
   };
 
   const needsProviderRefresh = (snapshot: ServerProvider) =>

@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
   type ServerProvider,
+  type ServerProviderUsageBalance,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
@@ -19,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
+import type { UsageLimitsProbe } from "./usageLimits.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -77,6 +79,33 @@ const refreshedSnapshot: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
+
+function usageBalance(
+  overrides: Partial<ServerProviderUsageBalance> = {},
+): ServerProviderUsageBalance {
+  return {
+    source: "deepseekApiKey",
+    currency: "CNY",
+    status: "fresh",
+    totalBalance: "12.3450",
+    toppedUpBalance: "10.00",
+    grantedBalance: null,
+    updatedAt: "2026-04-10T00:00:01.000Z",
+    lastAttemptAt: "2026-04-10T00:00:01.000Z",
+    ...overrides,
+  };
+}
+
+const freshUsageBalance = usageBalance();
+const staleUsageBalance = usageBalance({ status: "stale", failure: "requestFailed" });
+const accessUsageBalance = usageBalance({
+  status: "unavailable",
+  totalBalance: null,
+  toppedUpBalance: null,
+  grantedBalance: null,
+  updatedAt: null,
+  failure: "usageAccessRequired",
+});
 
 const enrichedSnapshot: ServerProvider = {
   ...refreshedSnapshot,
@@ -264,6 +293,136 @@ describe("makeManagedServerProvider", () => {
         Layer.mergeAll(layerProviderHost({ runBackgroundWork: false }), TestClock.layer()),
       ),
     ),
+  );
+
+  it.effect("polls balance-only limits through refreshUsageOnInterval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const refreshes = yield* Ref.make(0);
+        const polled = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:01.000Z",
+              windows: [],
+              balance: freshUsageBalance,
+            },
+          }),
+          refreshUsageOnInterval: Ref.updateAndGet(refreshes, (count) => count + 1).pipe(
+            Effect.tap(() => Deferred.succeed(polled, undefined)),
+            Effect.as(undefined),
+          ),
+          refreshOnInterval: false,
+          refreshInterval: "1 second",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(polled);
+        assert.strictEqual(yield* Ref.get(refreshes), 1);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect("does not poll usage limits while needsUsageAccess is set", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const providerChecks = yield* Ref.make(0);
+        const usageChecks = yield* Ref.make(0);
+        const refreshes = yield* Ref.make(0);
+        const secondProviderCheck = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.updateAndGet(providerChecks, (count) => count + 1).pipe(
+            Effect.tap((count) =>
+              count === 2 ? Deferred.succeed(secondProviderCheck, undefined) : Effect.void,
+            ),
+            Effect.as({
+              ...refreshedSnapshot,
+              usageLimits: {
+                checkedAt: "2026-04-10T00:00:01.000Z",
+                windows: [],
+                needsUsageAccess: true as const,
+                balance: accessUsageBalance,
+              },
+            }),
+          ),
+          checkUsageLimits: Ref.update(usageChecks, (count) => count + 1).pipe(
+            Effect.as({
+              checkedAt: "2026-04-10T00:00:02.000Z",
+              windows: [],
+              needsUsageAccess: true as const,
+              balance: accessUsageBalance,
+            }),
+          ),
+          refreshUsageOnInterval: Ref.update(refreshes, (count) => count + 1).pipe(
+            Effect.as({
+              checkedAt: "2026-04-10T00:00:02.000Z",
+              windows: [],
+              needsUsageAccess: true as const,
+              balance: accessUsageBalance,
+            }),
+          ),
+          recoverUsageOnInterval: true,
+          refreshOnInterval: true,
+          refreshInterval: "1 second",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(secondProviderCheck);
+        assert.strictEqual(yield* Ref.get(usageChecks), 0);
+        assert.strictEqual(yield* Ref.get(refreshes), 0);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect("still recovers probeFailed usage limits on the interval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const usageChecks = yield* Ref.make(0);
+        const refreshes = yield* Ref.make(0);
+        const recovered = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:01.000Z",
+              windows: [],
+              unavailable: { reason: "probeFailed" },
+            },
+          }),
+          checkUsageLimits: Ref.update(usageChecks, (count) => count + 1).pipe(
+            Effect.tap(() => Deferred.succeed(recovered, undefined)),
+            Effect.as(undefined),
+          ),
+          refreshUsageOnInterval: Ref.update(refreshes, (count) => count + 1).pipe(
+            Effect.as(undefined),
+          ),
+          recoverUsageOnInterval: true,
+          refreshOnInterval: false,
+          refreshInterval: "1 second",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(recovered);
+        assert.strictEqual(yield* Ref.get(usageChecks), 1);
+        assert.strictEqual(yield* Ref.get(refreshes), 0);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
@@ -702,6 +861,249 @@ describe("makeManagedServerProvider", () => {
           ],
         });
         assert.deepStrictEqual(yield* provider.getSnapshot, update);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("preserves windows and auth label across balance updates", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:01.000Z",
+              windows: [
+                { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
+                {
+                  id: "seven_day",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 20,
+                  resetsAt: "2026-04-17T00:00:00.000Z",
+                },
+              ],
+              balance: freshUsageBalance,
+            },
+          }),
+          refreshOnInterval: false,
+          refreshInterval: "1 hour",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+          authLabel: "tier-1",
+        });
+        let snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, freshUsageBalance);
+        assert.strictEqual(snapshot.auth.label, "tier-1");
+        assert.deepStrictEqual(snapshot.usageLimits?.windows, [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 25,
+            resetsAt: "2026-04-17T00:00:00.000Z",
+          },
+        ]);
+
+        const replacement = usageBalance({ totalBalance: "99.99" });
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:02:00.000Z",
+          windows: [],
+          balance: replacement,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, replacement);
+        assert.strictEqual(snapshot.auth.label, "tier-1");
+        assert.strictEqual(snapshot.usageLimits?.windows.length, 2);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:03:00.000Z",
+          windows: [],
+          balance: staleUsageBalance,
+          complete: true,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, staleUsageBalance);
+        assert.strictEqual(snapshot.auth.label, "tier-1");
+        assert.strictEqual(snapshot.usageLimits?.windows.length, 2);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:04:00.000Z",
+          windows: [],
+          balance: null,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.isUndefined(snapshot.usageLimits?.balance);
+        assert.strictEqual(snapshot.usageLimits?.windows.length, 2);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:05:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 35 }],
+          balance: replacement,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, replacement);
+        assert.deepStrictEqual(snapshot.usageLimits?.windows, [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 35 },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 25,
+            resetsAt: "2026-04-17T00:00:00.000Z",
+          },
+        ]);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("keeps needsUsageAccess and balance updates aligned", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:01.000Z",
+              windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 10 }],
+              balance: freshUsageBalance,
+            },
+          }),
+          refreshOnInterval: false,
+          refreshInterval: "1 hour",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+          balance: accessUsageBalance,
+        });
+        let snapshot = yield* provider.getSnapshot;
+        assert.deepStrictEqual(snapshot.usageLimits, {
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+          balance: accessUsageBalance,
+        });
+
+        const replacement = usageBalance({ totalBalance: "77.77" });
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:02:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+          balance: replacement,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, replacement);
+
+        const unchanged = snapshot.usageLimits;
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:03:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits, unchanged);
+
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:04:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+          balance: null,
+        });
+        snapshot = yield* provider.getSnapshot;
+        assert.deepStrictEqual(snapshot.usageLimits, {
+          checkedAt: "2026-04-10T00:04:00.000Z",
+          windows: [],
+          needsUsageAccess: true,
+        });
+        assert.isUndefined(snapshot.usageLimits?.balance);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("keeps, replaces, and clears balance across checkUsageLimits probes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probes = yield* Ref.make<ReadonlyArray<UsageLimitsProbe>>([
+          {
+            checkedAt: "2026-04-10T00:02:00.000Z",
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 20 }],
+          },
+          {
+            checkedAt: "2026-04-10T00:03:00.000Z",
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 30 }],
+            balance: usageBalance({ totalBalance: "55.55" }),
+          },
+          {
+            checkedAt: "2026-04-10T00:04:00.000Z",
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+            balance: null,
+          },
+          {
+            checkedAt: "2026-04-10T00:05:00.000Z",
+            windows: [],
+            needsUsageAccess: true,
+            balance: accessUsageBalance,
+          },
+        ]);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({
+            ...refreshedSnapshot,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:01.000Z",
+              windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 10 }],
+              balance: freshUsageBalance,
+            },
+          }),
+          checkUsageLimits: Ref.modify(probes, ([head, ...rest]) => [head, rest] as const),
+          refreshOnInterval: false,
+          refreshInterval: "1 hour",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        assert.strictEqual((yield* provider.getSnapshot).usageLimits?.balance, freshUsageBalance);
+
+        yield* provider.refreshUsage!();
+        let snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, freshUsageBalance);
+        assert.strictEqual(snapshot.usageLimits?.windows[0]?.usedPercent, 20);
+
+        yield* provider.refreshUsage!();
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance?.totalBalance, "55.55");
+        assert.strictEqual(snapshot.usageLimits?.windows[0]?.usedPercent, 30);
+
+        yield* provider.refreshUsage!();
+        snapshot = yield* provider.getSnapshot;
+        assert.isUndefined(snapshot.usageLimits?.balance);
+        assert.strictEqual(snapshot.usageLimits?.windows[0]?.usedPercent, 40);
+
+        yield* provider.refreshUsage!();
+        snapshot = yield* provider.getSnapshot;
+        assert.strictEqual(snapshot.usageLimits?.balance, accessUsageBalance);
+        assert.isTrue(snapshot.usageLimits?.needsUsageAccess);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

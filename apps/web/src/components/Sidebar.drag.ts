@@ -6,6 +6,7 @@ import {
   sidebarMarkerId,
   type SidebarListItem,
   type SidebarListMarker,
+  type SidebarRowKind,
   type SidebarSection,
 } from "./Sidebar.logic";
 
@@ -32,6 +33,36 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
 
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
+
+const isCardSection = (section: SidebarSection) =>
+  section === "pinned" || section === "active" || section === "working";
+
+const isSectionBoundary = (item: SidebarListItem) =>
+  item.kind === "marker" &&
+  (item.marker === "pinned-header" ||
+    item.marker === "pinned-divider" ||
+    item.marker === "working-header" ||
+    item.marker === "snoozed-header" ||
+    item.marker === "settled-header");
+
+function sidebarRowKind(item: SidebarListItem): SidebarRowKind | null {
+  if (item.kind === "marker") return null;
+  if (item.rowKind !== undefined) return item.rowKind;
+  if (item.kind === "group") return "group";
+  if (item.group !== undefined) return "outline";
+  return isCardSection(item.section) ? "card" : "slim";
+}
+
+function movedThreadRowKind(
+  active: Extract<SidebarListItem, { kind: "thread" }>,
+  target: { readonly section: SidebarSection; readonly group: string | null },
+): SidebarRowKind {
+  if (target.group !== null) return "outline";
+  const sourceKind = sidebarRowKind(active)!;
+  if (sourceKind === "folder" || sourceKind === "folder-multiline") return sourceKind;
+  if (target.section === "settled") return "slim";
+  return active.cardKind ?? "card";
+}
 
 /**
  * The row a dragged group is over. A heading and its member rows move as one block, which can be
@@ -216,7 +247,13 @@ export function createSidebarSortingStrategy(input: {
       settled: [],
     };
     let cardHeight = input.cardHeight;
+    let measuredCardHeight: number | undefined;
+    let compactCardHeight: number | undefined;
     let slimHeight = input.slimHeight;
+    let outlineHeight: number | undefined;
+    let groupHeight: number | undefined;
+    let folderHeight: number | undefined;
+    let folderMultilineHeight: number | undefined;
     let headerScale: number | undefined;
     for (const [index, item] of items.entries()) {
       if (item.kind === "marker") {
@@ -227,11 +264,32 @@ export function createSidebarSortingStrategy(input: {
         continue;
       }
       if (item.kind === "thread" && item.hidden) continue;
-      // Rows under a group heading have their own height.
-      if (item.kind === "thread" && item.group === undefined) {
-        if (item.section === "pinned" || item.section === "active" || item.section === "working")
-          cardHeight ??= rects[index]?.height;
-        else slimHeight ??= rects[index]?.height;
+      const kind = sidebarRowKind(item);
+      const height = rects[index]?.height;
+      if (kind === null || height === undefined || height <= 0) continue;
+      switch (kind) {
+        case "card":
+          measuredCardHeight ??= height;
+          cardHeight ??= height;
+          break;
+        case "card-compact":
+          compactCardHeight ??= height;
+          break;
+        case "slim":
+          slimHeight ??= height;
+          break;
+        case "outline":
+          outlineHeight ??= height;
+          break;
+        case "group":
+          groupHeight ??= height;
+          break;
+        case "folder":
+          folderHeight ??= height;
+          break;
+        case "folder-multiline":
+          folderMultilineHeight ??= height;
+          break;
       }
       // A heading whose last listed member is leaving has no row after the drop.
       const emptied =
@@ -250,9 +308,24 @@ export function createSidebarSortingStrategy(input: {
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
     const scale =
-      slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
+      slimHeight !== undefined
+        ? slimHeight / 36
+        : (headerScale ??
+          (measuredCardHeight !== undefined
+            ? measuredCardHeight / 82
+            : compactCardHeight !== undefined
+              ? compactCardHeight / 58
+              : folderMultilineHeight !== undefined
+                ? folderMultilineHeight / 54
+                : input.cardHeight !== undefined
+                  ? input.cardHeight / 82
+                  : 1));
     cardHeight ??= 82 * scale;
     slimHeight ??= 36 * scale;
+    compactCardHeight ??= 58 * scale;
+    groupHeight ??= 36 * scale;
+    folderHeight ??= 36 * scale;
+    folderMultilineHeight ??= 54 * scale;
     const group = groups[target.section];
     const order = target.section === "settled" ? input.settledOrder : target.rows;
     const ranks = new Map(order.map((key, index) => [key, index]));
@@ -284,7 +357,19 @@ export function createSidebarSortingStrategy(input: {
     }
     // The settled order names threads only, so a shelf with group headings keeps its rows as listed.
     if (!groups.settled.some((item) => item.kind === "group")) {
-      groups.settled = visible.map((key) => ({ kind: "thread", key, section: "settled" }));
+      const sourceByKey = new Map(
+        items.flatMap((item) => (item.kind === "thread" ? [[item.key, item] as const] : [])),
+      );
+      groups.settled = visible.map((key) => {
+        const source = sourceByKey.get(key);
+        return {
+          kind: "thread" as const,
+          key,
+          section: "settled" as const,
+          ...(source?.rowKind === undefined ? {} : { rowKind: source.rowKind }),
+          ...(source?.cardKind === undefined ? {} : { cardKind: source.cardKind }),
+        };
+      });
     }
     const projected: SidebarListItem[] = [];
     const marker = (name: SidebarListMarker) => projected.push({ kind: "marker", marker: name });
@@ -310,33 +395,120 @@ export function createSidebarSortingStrategy(input: {
     }
     marker("settled-header");
     section("settled");
-    const heights = projected.map((item) => {
+    const activeThread = active.kind === "thread" ? active : null;
+    const movedKind = activeThread === null ? null : movedThreadRowKind(activeThread, target);
+    const activeGroup = activeThread?.group ?? null;
+    const targetGroup = target.group ?? null;
+    const movedChanged =
+      activeThread !== null &&
+      movedKind !== null &&
+      (target.section !== active.section ||
+        sidebarRowKind(activeThread) !== movedKind ||
+        activeGroup !== targetGroup);
+    const movedIndex =
+      activeThread === null || movedKind === null
+        ? -1
+        : projected.findIndex((item) => item.kind === "thread" && item.key === activeThread.key);
+    const dragDown = overIndex > activeIndex;
+    const collapsedTargetGroup =
+      movedKind === "outline" &&
+      movedChanged &&
+      targetGroup !== null &&
+      projected.some(
+        (item) =>
+          item.kind === "group" &&
+          item.section === target.section &&
+          item.group === targetGroup &&
+          item.collapsed === true,
+      );
+    const sameKindNeighborHeight = (kind: SidebarRowKind, startIndex: number, group?: string) => {
+      const steps = dragDown ? [-1, 1] : [1, -1];
+      for (const step of steps) {
+        for (
+          let cursor = startIndex + step;
+          cursor >= 0 && cursor < projected.length;
+          cursor += step
+        ) {
+          const item = projected[cursor]!;
+          if (isSectionBoundary(item)) break;
+          if (item.kind === "marker") continue;
+          if (item.kind === "thread" && item.hidden) continue;
+          if (sidebarRowKind(item) !== kind) continue;
+          if (group !== undefined && (item.kind !== "thread" || item.group !== group)) continue;
+          const index = indices.get(sidebarListItemId(item));
+          const rect = index === undefined ? undefined : rects[index];
+          if (rect !== undefined && rect.height > 0) return rect.height;
+        }
+      }
+      return undefined;
+    };
+    const fallbackForKind = (kind: SidebarRowKind): number | undefined => {
+      switch (kind) {
+        case "card-compact":
+          return compactCardHeight!;
+        case "card":
+          return cardHeight!;
+        case "slim":
+          return slimHeight!;
+        case "outline":
+          return outlineHeight;
+        case "group":
+          return groupHeight!;
+        case "folder":
+          return folderHeight!;
+        case "folder-multiline":
+          return folderMultilineHeight!;
+      }
+    };
+    let movedHeight: number | undefined;
+    if (movedChanged && movedKind !== null && movedIndex >= 0) {
+      if (movedKind === "outline") {
+        if (collapsedTargetGroup) {
+          movedHeight = 0;
+        } else {
+          movedHeight = sameKindNeighborHeight(movedKind, movedIndex, targetGroup ?? undefined);
+          if (movedHeight === undefined) return [];
+        }
+      } else {
+        movedHeight = sameKindNeighborHeight(movedKind, movedIndex) ?? fallbackForKind(movedKind);
+      }
+    }
+    const heights: number[] = [];
+    for (const item of projected) {
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];
-      const fallback =
-        item.kind === "thread" &&
-        item.group === undefined &&
-        (item.section === "pinned" || item.section === "active" || item.section === "working")
-          ? cardHeight
-          : slimHeight;
-      const moved =
-        item.kind === "thread" && item.key === active.key && active.section !== item.section;
       if (
         item.kind === "marker" &&
         (item.marker === "pinned-header" || item.marker === "pinned-divider")
       ) {
         // Each boundary cancels the list's 1px gap with a negative margin.
-        return (rect?.height ?? 0) - 1;
+        heights.push((rect?.height ?? 0) - 1);
+        continue;
       }
       // A group drag shows no drop hints, so its placeholders keep their empty height.
-      return item.kind === "marker" && item.marker.endsWith("placeholder")
-        ? active.kind === "group"
-          ? (rect?.height ?? 0)
-          : slimHeight
-        : moved
-          ? fallback
-          : (rect?.height ?? fallback);
-    });
+      if (item.kind === "marker" && item.marker.endsWith("placeholder")) {
+        heights.push(active.kind === "group" ? (rect?.height ?? 0) : slimHeight!);
+        continue;
+      }
+      const moved =
+        movedChanged &&
+        activeThread !== null &&
+        item.kind === "thread" &&
+        item.key === activeThread.key;
+      if (moved) {
+        if (movedHeight === undefined) return [];
+        heights.push(movedHeight);
+        continue;
+      }
+      if (rect) {
+        heights.push(rect.height);
+        continue;
+      }
+      const kind = sidebarRowKind(item);
+      const fallback = kind === null ? slimHeight! : fallbackForKind(kind);
+      if (fallback === undefined) return [];
+      heights.push(fallback);
+    }
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
     // Collapsed group members mount no row, so their rects are holes.

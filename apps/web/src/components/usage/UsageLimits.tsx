@@ -238,6 +238,7 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
+  if (windows.length === 0) return null;
   return (
     <div
       className={

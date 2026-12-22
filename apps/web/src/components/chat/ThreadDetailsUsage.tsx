@@ -16,7 +16,11 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  limitsNotice,
+  usageBalancePresentation,
+} from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -34,12 +38,13 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatDateTimeTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { DSH_BALANCE_GATEWAY_NOTE } from "../usage/UsageBalance";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
@@ -103,6 +108,7 @@ export function ThreadDetailsUsage({
     cwd,
   );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -111,9 +117,17 @@ export function ThreadDetailsUsage({
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
-  const notice = limits && limitsNotice(limits, m);
+  const balance =
+    limits && limits.balance !== undefined && !limits.needsUsageAccess
+      ? usageBalancePresentation(limits, m)
+      : null;
+  const notice = limits && balance === null ? limitsNotice(limits, m) : null;
   const windows =
-    resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
+    resolved?.kind === "pool"
+      ? resolved.windows
+      : notice || balance !== null
+        ? []
+        : (limits?.windows ?? []);
   const rows = [
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
@@ -155,6 +169,21 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
+  const balanceUpdatedAt =
+    balance?.status === "stale" && balance.updatedAt
+      ? formatDateTimeTimestamp(balance.updatedAt, timestampFormat)
+      : null;
+  const balanceDetails = balance
+    ? [
+        balance.toppedUp !== null
+          ? m(msg`Topped-up balance: ${{ amount: balance.toppedUp }}`)
+          : null,
+        balance.granted !== null ? m(msg`Granted balance: ${{ amount: balance.granted }}`) : null,
+        balanceUpdatedAt ? m(msg`Last successful update ${{ time: balanceUpdatedAt }}`) : null,
+        balance.notice,
+        m(DSH_BALANCE_GATEWAY_NOTE),
+      ].filter((detail): detail is string => detail !== null)
+    : [];
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -175,6 +204,39 @@ export function ThreadDetailsUsage({
             environmentId={environmentId}
             instanceId={providerInstanceId}
             providers={providers}
+          />
+        ) : balance ? (
+          <UsageRow
+            label={gt`DSH balance`}
+            fill={null}
+            tone={null}
+            value={balance.total ?? gt`Unavailable`}
+            description={balanceDetails}
+            tooltip={
+              <div className="flex flex-col gap-0.5">
+                <span className="text-foreground">{gt`Official DeepSeek API balance`}</span>
+                {balance.toppedUp !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`Topped-up balance: ${{ amount: balance.toppedUp }}`}
+                  </span>
+                ) : null}
+                {balance.granted !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`Granted balance: ${{ amount: balance.granted }}`}
+                  </span>
+                ) : null}
+                {balanceUpdatedAt ? (
+                  <span className="text-muted-foreground">
+                    {gt`Last successful update ${{ time: balanceUpdatedAt }}`}
+                  </span>
+                ) : null}
+                {balance.notice ? (
+                  <span className="text-warning-foreground">{balance.notice}</span>
+                ) : null}
+                <span className="text-muted-foreground">{m(DSH_BALANCE_GATEWAY_NOTE)}</span>
+              </div>
+            }
+            opensUsage
           />
         ) : notice && quotas.length === 0 ? (
           <UsageRow

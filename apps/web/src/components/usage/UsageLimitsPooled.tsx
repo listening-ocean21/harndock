@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  hasDisplayableUsageLimits,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -40,6 +41,8 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { DSH_BALANCE_GATEWAY_NOTE, UsageBalance } from "./UsageBalance";
+import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -107,9 +110,11 @@ function AccountAvatar({
 function AccountName({
   account,
   className,
+  fallbackLabel,
 }: {
   readonly account: LimitAccount;
   readonly className?: string;
+  readonly fallbackLabel?: string | undefined;
 }) {
   if (account.displayName) return <span className={className}>{account.displayName}</span>;
   if (account.email) {
@@ -121,7 +126,7 @@ function AccountName({
   }
   return (
     <span className={className}>
-      {providerClients.get(account.driver)?.label ?? String(account.driver)}
+      {fallbackLabel ?? providerClients.get(account.driver)?.label ?? String(account.driver)}
     </span>
   );
 }
@@ -761,8 +766,18 @@ function PoolSection({
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const balances =
+    pool.driver === "acpRegistry"
+      ? pool.accounts.filter(
+          (account) =>
+            account.limits.balance !== undefined && hasDisplayableUsageLimits(account.limits),
+        )
+      : [];
+  const dshBalancePool = balances.length > 0;
+  const color = dshBalancePool ? PROVIDER_PRESENTATION.dsh.color : barColor(pool.driver);
+  const label = dshBalancePool
+    ? PROVIDER_PRESENTATION.dsh.label
+    : (providerClients.get(pool.driver)?.label ?? String(pool.driver));
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -772,6 +787,7 @@ function PoolSection({
           <ProviderInstanceIcon
             driverKind={pool.driver}
             displayName={label}
+            accentColor={dshBalancePool ? color : undefined}
             indicatorBackground="var(--background)"
             className="size-5"
             iconClassName="size-4 text-foreground/80"
@@ -796,6 +812,26 @@ function PoolSection({
           />
         );
       })}
+      {balances.map((account) => {
+        const name = account.displayName ?? account.email;
+        const showName = balances.length > 1 || (name !== undefined && name !== label);
+        return (
+          <div
+            key={account.key}
+            className="flex flex-col gap-2 rounded-lg border border-border/60 p-4"
+          >
+            {showName ? (
+              <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+                <AccountName account={account} fallbackLabel={label} className="min-w-0 truncate" />
+              </div>
+            ) : null}
+            <UsageBalance limits={account.limits} showGatewayNote={false} />
+          </div>
+        );
+      })}
+      {dshBalancePool ? (
+        <p className="text-xs text-muted-foreground">{m(DSH_BALANCE_GATEWAY_NOTE)}</p>
+      ) : null}
     </section>
   );
 }

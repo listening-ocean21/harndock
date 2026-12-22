@@ -271,6 +271,11 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
+export const SIDEBAR_NESTING_CLASS_NAMES = {
+  provider: "relative mx-3 ps-2.5",
+  folder:
+    "relative mx-3 ps-5 after:pointer-events-none after:absolute after:inset-y-0 after:start-[1.125rem] after:z-0 after:w-px after:bg-sidebar-foreground/10 after:content-[''] forced-colors:after:bg-[CanvasText]",
+} as const;
 
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
@@ -895,6 +900,7 @@ type SidebarThreadRowProps = {
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  nesting?: keyof typeof SIDEBAR_NESTING_CLASS_NAMES | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
@@ -924,6 +930,7 @@ type SidebarThreadRowProps = {
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
+  projectIdentityShownByFolder?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -1011,6 +1018,26 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
         tokens[index - 1]?.id !== "spacer" &&
         tokens.slice(index + 1).some((next) => next.id !== "spacer")),
   );
+}
+
+export function resolveFolderCardLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  const titleTokens = (["top", "middle", "bottom"] as const).flatMap((line) =>
+    layout[line].filter((token) => token.id === "title"),
+  );
+  if (titleTokens.length !== 1 || layout.hidden.some((token) => token.id === "title")) {
+    return layout;
+  }
+  const [titleToken] = titleTokens;
+  const withoutProject = (line: "top" | "middle" | "bottom") =>
+    layout[line].filter((token) => token.id !== "projectIcon" && token.id !== "projectName");
+  const withoutTitle = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.filter((token) => token.id !== "title");
+  return {
+    ...layout,
+    top: withoutStraySpacers([titleToken!, ...withoutTitle(withoutProject("top"))]),
+    middle: withoutStraySpacers(withoutTitle(withoutProject("middle"))),
+    bottom: withoutStraySpacers(withoutTitle(withoutProject("bottom"))),
+  };
 }
 
 const NO_INTENT_PREFETCH = {
@@ -1367,19 +1394,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
+  const effectiveLayout =
+    variant === "card" && props.projectIdentityShownByFolder === true
+      ? resolveFolderCardLayout(props.layout)
+      : props.layout;
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
   const titleStretches =
     variant !== "card" ||
     !(["top", "middle", "bottom"] as const).some(
       (line) =>
-        props.layout[line].some((token) => token.id === "title") &&
-        props.layout[line].some((token) => token.id === "spacer"),
+        effectiveLayout[line].some((token) => token.id === "title") &&
+        effectiveLayout[line].some((token) => token.id === "spacer"),
     );
   // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
   const titleWraps =
     variant === "card" &&
     (["top", "middle", "bottom"] as const).some((line) =>
-      props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+      effectiveLayout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
   const title = isRenaming ? (
     <ThreadRenameInput
@@ -1756,11 +1787,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
-      props.layout[line].some((token) => token.id === "title"),
+      effectiveLayout[line].some((token) => token.id === "title"),
     ) ?? "middle";
   // Under Fit, a wrapped title takes a second line only when it needs one. Same height reserves it,
   // and so does the top line, where hover controls narrow the title and would make it rewrap.
-  const titleGrows = titleWraps && titleLine !== "top" && props.layout.keepLines.length === 0;
+  const titleGrows = titleWraps && titleLine !== "top" && effectiveLayout.keepLines.length === 0;
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
@@ -1778,14 +1809,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         !endsOutline(token),
     );
   const outlineEnd = (["pullRequest", "agents"] as const).flatMap((id) =>
-    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
+    [...effectiveLayout.top, ...effectiveLayout.middle, ...effectiveLayout.bottom].filter(
       (token) => endsOutline(token) && token.id === id,
     ),
   );
   const joinedLine = withoutStraySpacers(
     (["top", "middle", "bottom"] as const)
       .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
+      .flatMap((line) => withoutFolderItems(effectiveLayout[line]))
       .concat(outlineEnd),
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
@@ -1793,7 +1824,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const sitsRight = (token: SidebarRowToken) => {
     const line =
       (["top", "middle", "bottom"] as const)
-        .map((name) => props.layout[name])
+        .map((name) => effectiveLayout[name])
         .find((tokens) => tokens.includes(token)) ?? [];
     const before = line.slice(0, line.indexOf(token));
     return (
@@ -1817,19 +1848,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? {
           lines: {
             top: [],
-            middle: withoutFolderItems(props.layout[titleLine]),
+            middle: withoutFolderItems(effectiveLayout[titleLine]),
             bottom: underTitleLine,
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows always keep
           // it, so the provider icon stays under the title.
-          keepLines: props.layout.keepLines.length > 0 || variant === "outline" ? ["bottom"] : [],
+          keepLines:
+            effectiveLayout.keepLines.length > 0 || variant === "outline" ? ["bottom"] : [],
           hasContent: (token) => nodeFor(token) !== null,
         }
       : {
-          lines: props.layout,
+          lines: effectiveLayout,
           titleLine,
-          keepLines: props.layout.keepLines,
+          keepLines: effectiveLayout.keepLines,
           hasContent: (token) => nodeFor(token) !== null,
         },
   );
@@ -1838,10 +1870,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
   // Read from the layout: agents folded in from another line join after it.
-  const slotTime = props.layout.top.at(-1)?.id === "time" ? props.layout.top.at(-1) : undefined;
+  const slotTime =
+    effectiveLayout.top.at(-1)?.id === "time" ? effectiveLayout.top.at(-1) : undefined;
   const timeInStatusSlot = slotTime !== undefined;
   // A hidden time leaves the status in the corner, so a status never goes missing.
-  const statusInSlot = timeInStatusSlot || props.layout.hidden.some((token) => token.id === "time");
+  const statusInSlot =
+    timeInStatusSlot || effectiveLayout.hidden.some((token) => token.id === "time");
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
@@ -1871,7 +1905,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
-  const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const shows = (id: SidebarRowItemId) => !effectiveLayout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -1902,6 +1936,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <li
         data-thread-item={threadKey}
         data-sidebar-section={props.section}
+        data-sidebar-nesting={props.nesting}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
@@ -1909,9 +1944,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           !outline && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
-          // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          props.nesting
+            ? cn(
+                SIDEBAR_NESTING_CLASS_NAMES[props.nesting],
+                props.nesting === "provider" && (props.dragInGroup ?? outline) && "ps-5",
+              )
+            : cn((props.dragInGroup ?? outline) && "ps-5", outline && "relative"),
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
             props.groupTint &&
@@ -1982,7 +2020,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
+            {inFolder || props.projectIdentityShownByFolder ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1999,7 +2037,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline ? projectFavicon : null}
+            {outline && !props.projectIdentityShownByFolder ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2171,14 +2209,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <li
       data-thread-item={threadKey}
       data-sidebar-section={props.section}
+      data-sidebar-nesting={props.nesting}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
+        props.nesting
+          ? cn(
+              SIDEBAR_NESTING_CLASS_NAMES[props.nesting],
+              props.nesting === "provider" && props.dragInGroup && "ps-5",
+            )
+          : props.dragInGroup && "ps-5",
         sortable?.isDragging && "relative z-20",
-        props.dragInGroup && "ps-5",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >

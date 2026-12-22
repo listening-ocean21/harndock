@@ -26,6 +26,7 @@ import {
   type ContextMenuItem,
   type EnvironmentId,
   type ProjectId,
+  type ProviderInstanceId,
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -225,6 +226,15 @@ export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
 }
 
+export type SidebarRowKind =
+  | "card-compact"
+  | "card"
+  | "outline"
+  | "group"
+  | "folder"
+  | "folder-multiline"
+  | "slim";
+
 export type SidebarListItem =
   | {
       readonly kind: "thread";
@@ -234,6 +244,8 @@ export type SidebarListItem =
       readonly group?: string;
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      readonly rowKind?: SidebarRowKind;
+      readonly cardKind?: "card" | "card-compact";
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -242,6 +254,7 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       readonly group: string;
       readonly collapsed?: true;
+      readonly rowKind?: SidebarRowKind;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
@@ -322,10 +335,10 @@ export function resolveSidebarDropTarget(
       }
     }
   } else if (over.kind === "group" && !down) {
-    // A collapsed heading takes the drop, whichever member the open thread leaves visible.
+    // A collapsed heading takes the drop.
     if (over.collapsed || !inGroup(items[overIndex + 1], over.group)) at += 1;
   } else if (down && over.kind === "thread" && over.group !== undefined) {
-    // Below a collapsed group's visible row, the drop lands past the rows it hides.
+    // Below a group member, the drop lands past any hidden members of that group.
     while (hiddenIn(rest[at], over.group)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
@@ -1207,6 +1220,174 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+export interface SidebarProviderThreadFolder<TGroup, TThread> {
+  readonly group: TGroup;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threads: TThread[];
+}
+
+export interface SidebarProviderThreadGroup<TGroup, TThread> {
+  readonly providerKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly folders: SidebarProviderThreadFolder<TGroup, TThread>[];
+  readonly ungroupedThreads: TThread[];
+  readonly threadCount: number;
+}
+
+/**
+ * Groups sidebar threads by environment-scoped provider, then by logical project folder.
+ * Every used provider keeps all applicable folders allowed by `keepEmpty`; folders in an
+ * environment with no provider ownership are returned as root-level copies.
+ */
+export function groupSidebarThreadsByProviderAndProject<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    }>;
+  },
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId"> & {
+    readonly runtime?: { readonly providerInstanceId: ProviderInstanceId } | null;
+    readonly modelSelection: { readonly instanceId: ProviderInstanceId };
+  },
+>(input: {
+  readonly groups: readonly TGroup[];
+  readonly threads: readonly TThread[];
+  readonly providerOrder?: readonly string[];
+  readonly keepEmpty: (group: TGroup) => boolean;
+}): {
+  readonly providers: SidebarProviderThreadGroup<TGroup, TThread>[];
+  readonly emptyFolders: SidebarProviderThreadFolder<TGroup, TThread>[];
+} {
+  const orderedGroups: TGroup[] = [];
+  const groupByProjectKey = new Map<string, TGroup>();
+  const projectKeysByEnvironment = new Map<EnvironmentId, Set<string>>();
+  for (const group of input.groups) {
+    if (groupByProjectKey.has(group.projectKey)) continue;
+    groupByProjectKey.set(group.projectKey, group);
+    orderedGroups.push(group);
+    for (const ref of group.memberProjectRefs) {
+      let keys = projectKeysByEnvironment.get(ref.environmentId);
+      if (keys === undefined) {
+        keys = new Set();
+        projectKeysByEnvironment.set(ref.environmentId, keys);
+      }
+      keys.add(group.projectKey);
+    }
+  }
+
+  const groupByRef = new Map<string, TGroup>();
+  for (const group of orderedGroups) {
+    for (const ref of group.memberProjectRefs) {
+      const key = `${ref.environmentId}:${ref.projectId}`;
+      if (!groupByRef.has(key)) groupByRef.set(key, group);
+    }
+  }
+
+  const providers = new Map<
+    string,
+    {
+      readonly environmentId: EnvironmentId;
+      readonly instanceId: ProviderInstanceId;
+      readonly folders: Map<string, { group: TGroup; threads: TThread[] }>;
+      readonly ungroupedThreads: TThread[];
+      threadCount: number;
+    }
+  >();
+  for (const thread of input.threads) {
+    const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+    const providerKey = `${thread.environmentId}:${instanceId}`;
+    let provider = providers.get(providerKey);
+    if (provider === undefined) {
+      provider = {
+        environmentId: thread.environmentId,
+        instanceId,
+        folders: new Map(),
+        ungroupedThreads: [],
+        threadCount: 0,
+      };
+      providers.set(providerKey, provider);
+    }
+    provider.threadCount += 1;
+    const group = groupByRef.get(`${thread.environmentId}:${thread.projectId}`);
+    if (group === undefined) {
+      provider.ungroupedThreads.push(thread);
+      continue;
+    }
+    let folder = provider.folders.get(group.projectKey);
+    if (folder === undefined) {
+      folder = { group, threads: [] };
+      provider.folders.set(group.projectKey, folder);
+    }
+    folder.threads.push(thread);
+  }
+
+  const seenOrder = new Set<string>();
+  const orderedProviderKeys = [
+    ...(input.providerOrder ?? []).filter((key) => {
+      if (seenOrder.has(key) || !providers.has(key)) return false;
+      seenOrder.add(key);
+      return true;
+    }),
+    ...[...providers.keys()].filter((key) => !seenOrder.has(key)),
+  ];
+  const claimedEnvironmentGroups = new Set<string>();
+  const providerGroups = orderedProviderKeys.map((providerKey) => {
+    const provider = providers.get(providerKey)!;
+    const applicableProjectKeys = projectKeysByEnvironment.get(provider.environmentId);
+    const folders: SidebarProviderThreadFolder<TGroup, TThread>[] = [];
+    for (const group of orderedGroups) {
+      if (!applicableProjectKeys?.has(group.projectKey)) continue;
+      const matched = provider.folders.get(group.projectKey);
+      if (matched === undefined && !input.keepEmpty(group)) continue;
+      const refs = group.memberProjectRefs.filter(
+        (ref) => ref.environmentId === provider.environmentId,
+      );
+      const member =
+        refs.find((ref) => matched?.threads.some((thread) => thread.projectId === ref.projectId)) ??
+        refs[0];
+      if (member === undefined) continue;
+      claimedEnvironmentGroups.add(`${provider.environmentId}:${group.projectKey}`);
+      folders.push({
+        group,
+        environmentId: provider.environmentId,
+        projectId: member.projectId,
+        threads: matched?.threads ?? [],
+      });
+    }
+    return {
+      providerKey,
+      environmentId: provider.environmentId,
+      instanceId: provider.instanceId,
+      folders,
+      ungroupedThreads: provider.ungroupedThreads,
+      threadCount: provider.threadCount,
+    };
+  });
+
+  const emptyFolders: SidebarProviderThreadFolder<TGroup, TThread>[] = [];
+  for (const group of orderedGroups) {
+    if (!input.keepEmpty(group)) continue;
+    const seenEnvironments = new Set<EnvironmentId>();
+    for (const ref of group.memberProjectRefs) {
+      if (seenEnvironments.has(ref.environmentId)) continue;
+      seenEnvironments.add(ref.environmentId);
+      if (claimedEnvironmentGroups.has(`${ref.environmentId}:${group.projectKey}`)) continue;
+      emptyFolders.push({
+        group,
+        environmentId: ref.environmentId,
+        projectId: ref.projectId,
+        threads: [],
+      });
+    }
+  }
+
+  return { providers: providerGroups, emptyFolders };
 }
 
 export type SidebarTopStatusKind =

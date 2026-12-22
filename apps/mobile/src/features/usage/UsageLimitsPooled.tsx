@@ -37,8 +37,13 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { refillLabel, ResetCredits, resetLabels, UsageBalanceDetails } from "./UsageLimitsSection";
+import {
+  DSH_BALANCE_GATEWAY_NOTE,
+  PROVIDER_LABEL,
+  usageLimitsProviderKind,
+  useProviderColors,
+} from "./usageProviders";
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -604,7 +609,13 @@ export function UsageLimitsSection({
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
+        const balances = pool.accounts.filter(
+          (candidate) => candidate.limits.balance !== undefined,
+        );
+        const providerKind = usageLimitsProviderKind(pool.driver, balances.length > 0);
+        const provider = providerKind
+          ? PROVIDER_LABEL[providerKind]
+          : (providerClients.get(pool.driver)?.label ?? pool.driver);
         const account = single && accountName(single, m);
         const count = single?.limits.resetCredits?.availableCount ?? 0;
         const credits =
@@ -639,6 +650,7 @@ export function UsageLimitsSection({
             pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
         }));
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+        const color = colors[providerKind ?? "codex"];
         return (
           <View
             key={pool.driver}
@@ -649,7 +661,7 @@ export function UsageLimitsSection({
               <PoolWindowRow
                 key={`${window.kind}:${window.id}`}
                 pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                color={color}
                 now={now}
                 environmentIds={
                   selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
@@ -661,6 +673,26 @@ export function UsageLimitsSection({
                 wide={wide}
               />
             ))}
+            {balances.map((balanceAccount, balanceIndex) => (
+              <View
+                key={balanceAccount.key}
+                className={
+                  rows.length > 0 || balanceIndex > 0
+                    ? "gap-2 border-t border-border-subtle pt-3"
+                    : "gap-2"
+                }
+              >
+                {balances.length > 1 ? (
+                  <Text className="text-sm font-t3-medium text-foreground">
+                    {accountName(balanceAccount, m)}
+                  </Text>
+                ) : null}
+                <UsageBalanceDetails limits={balanceAccount.limits} dense showGatewayNote={false} />
+              </View>
+            ))}
+            {providerKind === "dsh" && balances.length > 0 ? (
+              <Text className="text-xs text-foreground-muted">{m(DSH_BALANCE_GATEWAY_NOTE)}</Text>
+            ) : null}
           </View>
         );
       })}
@@ -743,6 +775,14 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const providerKind = account
+    ? usageLimitsProviderKind(account.driver, account.limits.balance !== undefined)
+    : null;
+  const providerLabel = account
+    ? providerKind
+      ? PROVIDER_LABEL[providerKind]
+      : (providerClients.get(account.driver)?.label ?? account.driver)
+    : "";
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
@@ -754,7 +794,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
-        {!account || !window ? (
+        {!account || (!window && !account.limits.balance) ? (
           <Text className="text-base text-foreground-muted">
             <T>This account is no longer reporting limits on the selected environments.</T>
           </Text>
@@ -764,9 +804,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               <View className="flex-row items-center gap-2">
                 <ProviderIcon provider={account.driver} size={24} />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
-                  {account.displayName ??
-                    providerClients.get(account.driver)?.label ??
-                    account.driver}
+                  {account.displayName ?? providerLabel}
                 </Text>
               </View>
               {account.email ? (
@@ -787,53 +825,60 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
-              <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
-              <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                {showUsed ? (
-                  <T>
-                    <Var>{usageLimitDisplayPercent(remainingPercent(window), true)}</Var>% used
-                  </T>
-                ) : (
-                  <T>
-                    <Var>{remainingPercent(window)}</Var>% left
-                  </T>
-                )}
-              </Text>
-              {window.resetsAt ? (
-                <Text selectable className="text-sm text-foreground-muted">
-                  <T>
-                    Resets{" "}
-                    <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </Var>
-                  </T>
-                </Text>
-              ) : null}
-              {evenPace !== null ? (
-                <Text className="text-sm text-foreground-muted">
+            {account.limits.balance ? (
+              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+                <UsageBalanceDetails limits={account.limits} />
+              </View>
+            ) : window ? (
+              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+                <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                   {showUsed ? (
                     <T>
-                      Even pace: <Var>{usageLimitDisplayPercent(evenPace, true)}</Var>% used by now
+                      <Var>{usageLimitDisplayPercent(remainingPercent(window), true)}</Var>% used
                     </T>
                   ) : (
                     <T>
-                      Even pace: <Var>{evenPace}</Var>% left by now
+                      <Var>{remainingPercent(window)}</Var>% left
                     </T>
                   )}
                 </Text>
-              ) : null}
-              {reset && reset.restoresPercent > 0 ? (
-                <Text className="text-sm text-foreground-muted">
-                  <T>
-                    Restores <Var>{reset.restoresPercent}</Var>% of the pool
-                  </T>
-                </Text>
-              ) : null}
-            </View>
+                {window.resetsAt ? (
+                  <Text selectable className="text-sm text-foreground-muted">
+                    <T>
+                      Resets{" "}
+                      <Var>
+                        {new Date(window.resetsAt).toLocaleString(undefined, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </Var>
+                    </T>
+                  </Text>
+                ) : null}
+                {evenPace !== null ? (
+                  <Text className="text-sm text-foreground-muted">
+                    {showUsed ? (
+                      <T>
+                        Even pace: <Var>{usageLimitDisplayPercent(evenPace, true)}</Var>% used by
+                        now
+                      </T>
+                    ) : (
+                      <T>
+                        Even pace: <Var>{evenPace}</Var>% left by now
+                      </T>
+                    )}
+                  </Text>
+                ) : null}
+                {reset && reset.restoresPercent > 0 ? (
+                  <Text className="text-sm text-foreground-muted">
+                    <T>
+                      Restores <Var>{reset.restoresPercent}</Var>% of the pool
+                    </T>
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
             <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length

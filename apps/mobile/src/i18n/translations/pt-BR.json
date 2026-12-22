@@ -14537,5 +14537,21 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "ea9cd47da37a9c2a": "Third-party gateways used through DSH do not expose a balance API yet. Their token usage is still counted in Usage.",
+  "94424b03b6cbebcb": "Official DeepSeek API balance",
+  "52e05a7814e4a9cb": "Total balance",
+  "f5fc4db28f3a341f": "Topped-up balance",
+  "34aa359d66519cf4": "Granted balance",
+  "b170b6747e2e4a49": ["Last successful update ", ["time"]],
+  "cb791890fe9212cd": "No DeepSeek API key was found. Add DEEPSEEK_OFFICIAL_API_KEY to your DSH credentials or environment.",
+  "620386986c077d73": "The DeepSeek API key could not be used. Fix or replace DEEPSEEK_OFFICIAL_API_KEY in your DSH credentials or environment.",
+  "406af6c24856d05c": "Could not retrieve the DeepSeek balance. Try again later.",
+  "59bc267b72afb2f2": "The DeepSeek balance response was invalid. Try again later.",
+  "a971a0e56d29ab64": "Showing the last successfully retrieved balance.",
+  "224ed4f44ea7fe97": "Official DeepSeek API balance",
+  "85f059eefcec8b4f": "Total balance",
+  "9ae991ed715c7d58": "Topped-up balance",
+  "0db6476a62abe739": "Granted balance",
+  "69b1faa825f2d780": ["Last successful update ", { "i": 1, "v": "v" }]
 }

@@ -348,21 +348,56 @@ it("marks the most preferred available model as default", () => {
   );
 });
 
-it("reports native quota only for an OpenAI login on a native route", () => {
+it("reports native quota only for an OpenAI login on a native or loopback route", () => {
   const chatgpt = { type: "chatgpt", email: "a@example.com", planType: "pro" } as const;
   const hub = {
     model_provider: "hub",
     model_providers: { hub: { base_url: "https://hub.example.com/v1" } },
   };
+  const loopbackHub = {
+    model_provider: "local",
+    model_providers: { local: { base_url: "http://127.0.0.1:15721/v1" } },
+  };
   const cases = [
     ["default route", chatgpt, true, {}, true],
     ["openai base url", chatgpt, true, { openai_base_url: "https://chatgpt.com/x" }, true],
     ["openai proxy url", chatgpt, true, { openai_base_url: "https://proxy.example.com" }, false],
+    ["loopback ipv4 proxy", chatgpt, true, { openai_base_url: "http://127.0.0.1:15721/v1" }, true],
+    [
+      "loopback localhost proxy",
+      chatgpt,
+      true,
+      { openai_base_url: "http://localhost:15721/v1" },
+      true,
+    ],
+    ["loopback ipv6 proxy", chatgpt, true, { openai_base_url: "http://[::1]:15721/v1" }, true],
+    ["loopback custom provider", chatgpt, true, loopbackHub, true],
+    [
+      "private network proxy",
+      chatgpt,
+      true,
+      { openai_base_url: "http://192.168.1.8:15721/v1" },
+      false,
+    ],
     ["custom provider", chatgpt, true, hub, false],
     ["unknown provider id", chatgpt, true, { model_provider: "missing" }, false],
     ["unreadable config", chatgpt, true, null, false],
     ["login not required", chatgpt, false, {}, false],
+    [
+      "login not required on loopback",
+      chatgpt,
+      false,
+      { openai_base_url: "http://127.0.0.1:15721/v1" },
+      false,
+    ],
     ["api key", { type: "apiKey" }, true, {}, false],
+    [
+      "api key on loopback",
+      { type: "apiKey" },
+      true,
+      { openai_base_url: "http://127.0.0.1:15721/v1" },
+      false,
+    ],
   ] as const;
   for (const [name, account, requiresOpenaiAuth, config, expected] of cases) {
     assert.strictEqual(

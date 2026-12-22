@@ -1,5 +1,6 @@
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { hasDisplayableUsageLimits } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -11,12 +12,17 @@ import { Button } from "../ui/button";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
+import { UsageBalance } from "../usage/UsageBalance";
+import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
-  const driver = providerClients.get(account.driver)?.label ?? String(account.driver);
+  const driver =
+    account.driver === "acpRegistry" && account.limits.balance !== undefined
+      ? PROVIDER_PRESENTATION.dsh.label
+      : (providerClients.get(account.driver)?.label ?? String(account.driver));
   const instance =
     account.displayName?.trim() ||
     (String(account.instanceId) !== String(account.driver) ? account.instanceId : "");
@@ -145,6 +151,8 @@ function UsageLimitsBannerBody({
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
+          const hasBalance =
+            account.limits.balance !== undefined && hasDisplayableUsageLimits(account.limits);
           const notice = limitsNotice(account.limits, messages);
           const externalUsage = account.limits.externalUsage;
           return (
@@ -154,7 +162,9 @@ function UsageLimitsBannerBody({
                   <AccountSummary account={account} />
                 </span>
               ) : null}
-              {notice ? (
+              {hasBalance ? (
+                <UsageBalance limits={account.limits} compact />
+              ) : notice ? (
                 <span className="text-xs text-muted-foreground">{notice}</span>
               ) : (
                 <LimitWindows

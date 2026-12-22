@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProviderUsageLimits } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  usageBalancePresentation,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -45,7 +46,11 @@ import {
   resetLabels,
 } from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
-import { usageProviderKind } from "./usageProviders.ts";
+import {
+  DSH_BALANCE_GATEWAY_NOTE,
+  PROVIDER_LABEL,
+  usageLimitsProviderKind,
+} from "./usageProviders.ts";
 import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
@@ -60,6 +65,100 @@ const PACE_LABEL = {
 } as const;
 
 const IDLE_ATOM = Atom.make(undefined);
+
+export function UsageBalanceDetails(props: {
+  readonly limits: ServerProviderUsageLimits;
+  readonly showGatewayNote?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const presentation = usageBalancePresentation(props.limits, m);
+  if (!presentation) return null;
+  const showAmounts = !props.limits.needsUsageAccess;
+  const unavailable = m(msg("Unavailable"));
+  const updatedAt =
+    presentation.status === "stale" && presentation.updatedAt
+      ? new Date(presentation.updatedAt).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : null;
+  return (
+    <View layout={{ gap: 10 }}>
+      {showAmounts ? (
+        <>
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {m(msg("Official DeepSeek API balance"))}
+          </Text>
+          <View
+            layout={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <Text fontSize={14} color={theme.secondary}>
+              {m(msg("Total balance"))}
+            </Text>
+            <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+              {presentation.total ?? unavailable}
+            </Text>
+          </View>
+          {presentation.toppedUp !== null ? (
+            <View
+              layout={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <Text fontSize={14} color={theme.secondary}>
+                {m(msg("Topped-up balance"))}
+              </Text>
+              <Text fontSize={14} color={theme.foreground}>
+                {presentation.toppedUp}
+              </Text>
+            </View>
+          ) : null}
+          {presentation.granted !== null ? (
+            <View
+              layout={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <Text fontSize={14} color={theme.secondary}>
+                {m(msg("Granted balance"))}
+              </Text>
+              <Text fontSize={14} color={theme.foreground}>
+                {presentation.granted}
+              </Text>
+            </View>
+          ) : null}
+          {updatedAt ? (
+            <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+              {m(msg`Last successful update ${{ time: updatedAt }}`)}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+      {presentation.notice ? (
+        <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
+          {presentation.notice}
+        </Text>
+      ) : null}
+      {props.showGatewayNote === false ? null : (
+        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+          {m(DSH_BALANCE_GATEWAY_NOTE)}
+        </Text>
+      )}
+    </View>
+  );
+}
 
 /** Epoch ms floored to the minute, advancing each wall-clock minute. */
 export function useNowMinuteMs(): number {
@@ -406,7 +505,12 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-  const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const balances = pool.accounts.filter((account) => account.limits.balance !== undefined);
+  const kind = usageLimitsProviderKind(pool.driver, balances.length > 0);
+  const label = kind
+    ? PROVIDER_LABEL[kind]
+    : (providerClients.get(pool.driver)?.label ?? pool.driver);
+  const color = colors[kind ?? "codex"];
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -440,7 +544,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
           <PoolWindowRow
             key={`${window.kind}:${window.id}`}
             pool={window}
-            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            color={color}
             now={now}
             environmentIds={environmentIds}
             heading={inlineHeading ? heading : null}
@@ -448,6 +552,27 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             description={details?.description}
           />
         ))}
+        {balances.map((account, index) => (
+          <View
+            key={account.key}
+            layout={{
+              gap: 8,
+              paddingTop: rows.length > 0 || index > 0 ? 12 : 0,
+            }}
+          >
+            {balances.length > 1 ? (
+              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                {accountName(account, m)}
+              </Text>
+            ) : null}
+            <UsageBalanceDetails limits={account.limits} showGatewayNote={false} />
+          </View>
+        ))}
+        {kind === "dsh" && balances.length > 0 ? (
+          <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+            {m(DSH_BALANCE_GATEWAY_NOTE)}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

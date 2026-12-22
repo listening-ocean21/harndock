@@ -4,12 +4,17 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageBalance,
+  type ServerProviderUsageBalanceFailure,
+  type ServerProviderUsageLimits,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  type LimitPresentations,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -22,8 +27,17 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
+  formatUsageBalance,
+  hasDisplayableUsageLimits,
+  hasProviderUsageLimits,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import {
+  collectLimitNotices,
+  limitsNotice,
+  usageBalanceFailureNotice,
+  usageBalancePresentation,
+} from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1319,5 +1333,364 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("usage balances", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const dshDriver = ProviderDriverKind.make("acpRegistry");
+  const dshInstanceId = ProviderInstanceId.make("dsh");
+  const genericFailure = "Could not retrieve the DeepSeek balance. Try again later.";
+  const failureCopy: Readonly<Record<ServerProviderUsageBalanceFailure, string>> = {
+    usageAccessRequired: "Allow usage access to show this agent's limits.",
+    credentialMissing:
+      "No DeepSeek API key was found. Add DEEPSEEK_OFFICIAL_API_KEY to your DSH credentials or environment.",
+    credentialInvalid:
+      "The DeepSeek API key could not be used. Fix or replace DEEPSEEK_OFFICIAL_API_KEY in your DSH credentials or environment.",
+    requestFailed: "Could not retrieve the DeepSeek balance. Try again later.",
+    invalidResponse: "The DeepSeek balance response was invalid. Try again later.",
+  };
+
+  const balanceAt = (
+    overrides: Partial<ServerProviderUsageBalance> = {},
+  ): ServerProviderUsageBalance => ({
+    source: "deepseekApiKey",
+    currency: "CNY",
+    status: "fresh",
+    totalBalance: "12345.678",
+    toppedUpBalance: "10000",
+    grantedBalance: "2345.678",
+    updatedAt: checkedAt,
+    lastAttemptAt: checkedAt,
+    ...overrides,
+  });
+
+  const unavailableBalance = (failure: ServerProviderUsageBalanceFailure) =>
+    balanceAt({
+      status: "unavailable",
+      totalBalance: null,
+      toppedUpBalance: null,
+      grantedBalance: null,
+      updatedAt: null,
+      failure,
+    });
+
+  const balanceLimits = (
+    overrides: Partial<ServerProviderUsageBalance> = {},
+  ): ServerProviderUsageLimits => ({
+    checkedAt,
+    windows: [],
+    balance: balanceAt(overrides),
+  });
+
+  const presentationsFor = (providers: readonly ServerProvider[]): LimitPresentations =>
+    new Map([
+      [
+        EnvironmentId.make("env"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: { providers },
+        },
+      ],
+    ]);
+
+  it("formats CNY decimal strings without floating-point conversion", () => {
+    expect(formatUsageBalance("0", "CNY")).toBe("¥0.00");
+    expect(formatUsageBalance("-0", "CNY")).toBe("¥0.00");
+    expect(formatUsageBalance("0.00", "CNY")).toBe("¥0.00");
+    expect(formatUsageBalance("-0.00", "CNY")).toBe("¥0.00");
+    expect(formatUsageBalance("0.004", "CNY")).toBe("<¥0.01");
+    expect(formatUsageBalance("0.01", "CNY")).toBe("¥0.01");
+    expect(formatUsageBalance("000012.3", "CNY")).toBe("¥12.30");
+    expect(formatUsageBalance("12345.678", "CNY")).toBe("¥12,345.67");
+    expect(formatUsageBalance("123456789012345678901234567890.129", "CNY")).toBe(
+      "¥123,456,789,012,345,678,901,234,567,890.12",
+    );
+    expect(formatUsageBalance("-0.004", "CNY")).toBe("-¥0.01");
+    expect(formatUsageBalance("-0.01", "CNY")).toBe("-¥0.01");
+    expect(formatUsageBalance("-0.014", "CNY")).toBe("-¥0.01");
+    expect(formatUsageBalance("-0.015", "CNY")).toBe("-¥0.02");
+    expect(formatUsageBalance("-1.005", "CNY")).toBe("-¥1.01");
+    expect(formatUsageBalance("-999.999", "CNY")).toBe("-¥1,000.00");
+    expect(formatUsageBalance("-9007199254740993.00", "CNY")).toBe("-¥9,007,199,254,740,993.00");
+    const maxAmount = "1".repeat(64);
+    expect(formatUsageBalance(maxAmount, "CNY")).not.toBeNull();
+    expect(formatUsageBalance(`${maxAmount}1`, "CNY")).toBeNull();
+  });
+
+  it("returns null for invalid amounts and non-CNY currencies without throwing", () => {
+    for (const amount of [
+      "",
+      "NaN",
+      "Infinity",
+      "1e3",
+      "+1",
+      ".5",
+      "1.",
+      " 1",
+      "1 ",
+      "1,000",
+      "1.2.3",
+      "--1",
+    ]) {
+      expect(formatUsageBalance(amount, "CNY")).toBeNull();
+    }
+    for (const amount of [null, undefined, 0, 12.34, {}, [], true]) {
+      expect(formatUsageBalance(amount, "CNY")).toBeNull();
+    }
+    for (const currency of ["USD", "cny", " CNY", "CNY ", null, undefined, 1]) {
+      expect(formatUsageBalance("1.00", currency)).toBeNull();
+    }
+  });
+
+  it("recognizes balance-only limits as displayable without changing legacy semantics", () => {
+    expect(hasDisplayableUsageLimits({ checkedAt, windows: [window] })).toBe(true);
+    expect(hasDisplayableUsageLimits({ checkedAt, windows: [] })).toBe(false);
+    expect(hasDisplayableUsageLimits({ checkedAt, windows: [], needsUsageAccess: true })).toBe(
+      false,
+    );
+    expect(
+      hasDisplayableUsageLimits({
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      }),
+    ).toBe(false);
+    expect(
+      hasDisplayableUsageLimits({
+        checkedAt,
+        windows: [window],
+        unavailable: { reason: "probeFailed" },
+      }),
+    ).toBe(false);
+    expect(hasDisplayableUsageLimits(balanceLimits())).toBe(true);
+    expect(
+      hasDisplayableUsageLimits(balanceLimits({ status: "stale", failure: "requestFailed" })),
+    ).toBe(true);
+    expect(
+      hasDisplayableUsageLimits({
+        checkedAt,
+        windows: [],
+        balance: unavailableBalance("credentialMissing"),
+      }),
+    ).toBe(true);
+    expect(
+      hasDisplayableUsageLimits({
+        checkedAt,
+        windows: [window],
+        needsUsageAccess: true,
+        balance: unavailableBalance("usageAccessRequired"),
+      }),
+    ).toBe(true);
+  });
+
+  it("collects balance-only DSH accounts and pools without adding subscription widget entries", () => {
+    const dsh = provider({
+      instanceId: dshInstanceId,
+      driver: dshDriver,
+      displayName: "DSH",
+      usageLimits: balanceLimits(),
+    });
+    const legacy = provider({
+      instanceId: dshInstanceId,
+      driver: dshDriver,
+      displayName: "DSH",
+      usageLimits: { checkedAt, windows: [] },
+    });
+    const hub = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy" as const,
+      label: "Accounts",
+      checkedAt,
+      accounts: [
+        {
+          id: "dsh-account",
+          driver: dshDriver,
+          usageLimits: balanceLimits({ totalBalance: "42.50" }),
+        },
+      ],
+    };
+
+    expect(hasProviderUsageLimits(dshDriver, [dsh], [])).toBe(true);
+    expect(hasProviderUsageLimits(ProviderDriverKind.make("codex"), [dsh], [])).toBe(false);
+    expect(hasProviderUsageLimits(dshDriver, [legacy], [])).toBe(false);
+    expect(hasProviderUsageLimits(dshDriver, [], [hub])).toBe(true);
+
+    const accounts = collectLimitAccounts(presentationsFor([dsh, legacy]));
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      driver: dshDriver,
+      limits: { balance: dsh.usageLimits!.balance },
+    });
+    const pools = collectLimitPools(accounts, now);
+    expect(pools).toHaveLength(1);
+    expect(pools[0]).toMatchObject({ driver: dshDriver, windows: [] });
+    expect(pools[0]?.accounts).toHaveLength(1);
+    expect(pools.some((pool) => pool.driver === "codex" || pool.driver === "claudeAgent")).toBe(
+      false,
+    );
+
+    const report = collectProviderUsageLimits(dshInstanceId, [dsh], [], now);
+    expect(report?.accounts).toHaveLength(1);
+    expect(report?.accounts[0]).toMatchObject({
+      id: dshInstanceId,
+      driver: dshDriver,
+      limits: { balance: dsh.usageLimits!.balance },
+    });
+    expect(report?.notices).toEqual([]);
+    expect(collectProviderUsageLimits(dshInstanceId, [legacy], [], now)).toBeNull();
+  });
+
+  it("maps every balance failure to copy with safe fallbacks and stale notices", () => {
+    for (const [failure, expected] of Object.entries(failureCopy) as [
+      ServerProviderUsageBalanceFailure,
+      string,
+    ][]) {
+      expect(usageBalanceFailureNotice(failure)).toBe(expected);
+      expect(
+        limitsNotice({
+          checkedAt,
+          windows: [],
+          balance: unavailableBalance(failure),
+        }),
+      ).toBe(expected);
+    }
+    expect(usageBalanceFailureNotice("unknown")).toBe(genericFailure);
+    expect(usageBalanceFailureNotice(undefined)).toBe(genericFailure);
+
+    const throwingResolver = (() => {
+      throw new Error("missing translation");
+    }) as unknown as M;
+    const emptyResolver = (() => "   ") as unknown as M;
+    expect(usageBalanceFailureNotice("credentialMissing", throwingResolver)).toBe(genericFailure);
+    expect(usageBalanceFailureNotice("invalidResponse", emptyResolver)).toBe(genericFailure);
+    expect(limitsNotice(balanceLimits({ status: "stale", failure: "invalidResponse" }))).toBe(
+      `Showing the last successfully retrieved balance. ${failureCopy.invalidResponse}`,
+    );
+    expect(
+      limitsNotice(balanceLimits({ status: "stale", failure: "requestFailed" }), throwingResolver),
+    ).toBe(`Showing the last successfully retrieved balance. ${genericFailure}`);
+    expect(limitsNotice(balanceLimits())).toBeNull();
+    expect(limitsNotice({ checkedAt, windows: [] })).toBe("No limits reported.");
+    expect(
+      limitsNotice({
+        ...balanceLimits({ status: "stale", failure: "requestFailed" }),
+        needsUsageAccess: true,
+      }),
+    ).toBe(failureCopy.usageAccessRequired);
+  });
+
+  it("presents fresh, stale, unavailable, and hidden-access balances", () => {
+    expect(usageBalancePresentation(balanceLimits())).toEqual({
+      status: "fresh",
+      total: "¥12,345.67",
+      toppedUp: "¥10,000.00",
+      granted: "¥2,345.67",
+      updatedAt: checkedAt,
+      notice: null,
+    });
+
+    const stale = usageBalancePresentation(
+      balanceLimits({ status: "stale", failure: "requestFailed" }),
+    );
+    expect(stale).toEqual({
+      status: "stale",
+      total: "¥12,345.67",
+      toppedUp: "¥10,000.00",
+      granted: "¥2,345.67",
+      updatedAt: checkedAt,
+      notice: `Showing the last successfully retrieved balance. ${failureCopy.requestFailed}`,
+    });
+
+    expect(
+      usageBalancePresentation({
+        checkedAt,
+        windows: [],
+        balance: unavailableBalance("credentialInvalid"),
+      }),
+    ).toEqual({
+      status: "unavailable",
+      total: null,
+      toppedUp: null,
+      granted: null,
+      updatedAt: null,
+      notice: failureCopy.credentialInvalid,
+    });
+
+    expect(
+      usageBalancePresentation({
+        checkedAt,
+        windows: [window],
+        needsUsageAccess: true,
+        balance: balanceAt({ status: "stale", failure: "requestFailed" }),
+      }),
+    ).toEqual({
+      status: "stale",
+      total: null,
+      toppedUp: null,
+      granted: null,
+      updatedAt: null,
+      notice: failureCopy.usageAccessRequired,
+    });
+
+    const contradictory = {
+      checkedAt,
+      windows: [],
+      balance: {
+        ...unavailableBalance("requestFailed"),
+        totalBalance: "999.99",
+      },
+    } as ServerProviderUsageLimits;
+    expect(usageBalancePresentation(contradictory)).toMatchObject({
+      status: "unavailable",
+      total: null,
+      toppedUp: null,
+      granted: null,
+      updatedAt: null,
+    });
+    expect(usageBalancePresentation({ checkedAt, windows: [] })).toBeNull();
+  });
+
+  it("avoids duplicate global notices for shown balances but keeps access and legacy notices", () => {
+    const staleDsh = provider({
+      instanceId: dshInstanceId,
+      driver: dshDriver,
+      displayName: "DSH",
+      usageLimits: balanceLimits({ status: "stale", failure: "requestFailed" }),
+    });
+    const unavailableDsh = provider({
+      instanceId: dshInstanceId,
+      driver: dshDriver,
+      displayName: "DSH",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        balance: unavailableBalance("credentialMissing"),
+      },
+    });
+    const accessDsh = provider({
+      instanceId: dshInstanceId,
+      driver: dshDriver,
+      displayName: "DSH",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        needsUsageAccess: true,
+        balance: unavailableBalance("usageAccessRequired"),
+      },
+    });
+    const failedLegacy = provider({
+      displayName: "Legacy",
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+    });
+
+    expect(collectLimitNotices(presentationsFor([staleDsh]))).toEqual([]);
+    expect(collectLimitNotices(presentationsFor([unavailableDsh]))).toEqual([]);
+    expect(collectLimitNotices(presentationsFor([accessDsh]))).toEqual([
+      `DSH: ${failureCopy.usageAccessRequired}`,
+    ]);
+    expect(collectLimitNotices(presentationsFor([failedLegacy]))).toEqual([
+      "Legacy: Could not read limits.",
+    ]);
   });
 });

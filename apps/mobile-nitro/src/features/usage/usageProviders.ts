@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   type UsageProviderKind,
 } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
 
 export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",
@@ -13,12 +14,24 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "muse",
+  "dsh",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
 }
+
+export function usageLimitsProviderKind(
+  driver: string,
+  hasBalance: boolean,
+): UsageProviderKind | null {
+  return hasBalance && driver === "acpRegistry" ? "dsh" : usageProviderKind(driver);
+}
+
+export const DSH_BALANCE_GATEWAY_NOTE = msg(
+  "Third-party gateways used through DSH do not expose a balance API yet. Their token usage is still counted in Usage.",
+);
 
 export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
@@ -29,4 +42,5 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  dsh: "DSH",
 };

@@ -6,6 +6,7 @@ import {
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
@@ -14,7 +15,9 @@ const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
+const dsh = ProviderDriverKind.make("acpRegistry");
 const instanceId = ProviderInstanceId.make("claudeAgent");
+const dshInstanceId = ProviderInstanceId.make("dsh");
 
 function limitsAt(usedPercent: number): ServerProviderUsageLimits {
   return {
@@ -38,10 +41,14 @@ const unsupported: ServerProviderUsageLimits = {
   unavailable: { reason: "unsupported" },
 };
 
-function claudeInstance(usageLimits: ServerProviderUsageLimits): ServerProvider {
+function instance(
+  providerInstanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  usageLimits: ServerProviderUsageLimits,
+): ServerProvider {
   return {
-    instanceId,
-    driver: claude,
+    instanceId: providerInstanceId,
+    driver,
     enabled: true,
     installed: true,
     version: null,
@@ -58,6 +65,10 @@ function claudeInstance(usageLimits: ServerProviderUsageLimits): ServerProvider 
     skills: [],
     usageLimits,
   };
+}
+
+function claudeInstance(usageLimits: ServerProviderUsageLimits): ServerProvider {
+  return instance(instanceId, claude, usageLimits);
 }
 
 interface HubAccountInput {
@@ -123,5 +134,79 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+
+  it("keeps a DSH balance snapshot instead of replacing it with a routed hub pool", () => {
+    const limitations: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [],
+      balance: {
+        source: "deepseekApiKey",
+        currency: "CNY",
+        status: "stale",
+        totalBalance: "12.34",
+        toppedUpBalance: "10.00",
+        grantedBalance: "2.34",
+        updatedAt: "2026-10-30T11:00:00.000Z",
+        lastAttemptAt: checkedAt,
+        failure: "requestFailed",
+      },
+    };
+    const sources = [hub("Hub", [{ id: "a.json", driver: dsh, limits: limitsAt(10) }])];
+
+    expect(
+      resolveThreadDetailsLimits(
+        dshInstanceId,
+        "deepseek-chat",
+        [instance(dshInstanceId, dsh, limitations)],
+        sources,
+        now,
+      ),
+    ).toEqual({ kind: "instance", limits: limitations });
+  });
+
+  it("keeps a DSH usage-access snapshot instead of replacing it with a routed hub pool", () => {
+    const limitations: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [],
+      needsUsageAccess: true,
+      balance: {
+        source: "deepseekApiKey",
+        currency: "CNY",
+        status: "unavailable",
+        totalBalance: null,
+        toppedUpBalance: null,
+        grantedBalance: null,
+        updatedAt: null,
+        lastAttemptAt: checkedAt,
+        failure: "usageAccessRequired",
+      },
+    };
+    const sources = [hub("Hub", [{ id: "a.json", driver: dsh, limits: limitsAt(10) }])];
+
+    expect(
+      resolveThreadDetailsLimits(
+        dshInstanceId,
+        "deepseek-chat",
+        [instance(dshInstanceId, dsh, limitations)],
+        sources,
+        now,
+      ),
+    ).toEqual({ kind: "instance", limits: limitations });
+  });
+
+  it("keeps the legacy no-limits notice for an older snapshot without balance", () => {
+    const limitations: ServerProviderUsageLimits = { checkedAt, windows: [] };
+
+    expect(
+      resolveThreadDetailsLimits(
+        dshInstanceId,
+        "deepseek-chat",
+        [instance(dshInstanceId, dsh, limitations)],
+        [],
+        now,
+      ),
+    ).toEqual({ kind: "instance", limits: limitations });
+    expect(limitsNotice(limitations)).toBe("No limits reported.");
   });
 });

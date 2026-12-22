@@ -10,12 +10,14 @@ import {
   WS_METHODS,
   WsRpcGroup,
   type ServerConfig as ServerConfigSnapshot,
+  type ServerProviderUsageBalance,
   type ServerProviderUsageWindow,
   type UsageSummary,
 } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
+  providersWithLimits,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
@@ -64,6 +66,21 @@ const reportWindow = (window: ServerProviderUsageWindow) => ({
   remainingPercent: remainingPercent(window),
 });
 
+const reportBalance = (balance: ServerProviderUsageBalance) => ({
+  source: balance.source,
+  currency: balance.currency,
+  status: balance.status,
+  totalBalance: balance.totalBalance,
+  toppedUpBalance: balance.toppedUpBalance,
+  grantedBalance: balance.grantedBalance,
+  updatedAt: balance.updatedAt,
+  lastAttemptAt: balance.lastAttemptAt,
+  ...(balance.failure === undefined ? {} : { failure: balance.failure }),
+});
+
+const DSH_GATEWAY_NOTE =
+  "Third-party gateways used through DSH do not expose a balance API yet. Their token usage is still counted in Usage.";
+
 function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
   const presentations = new Map([
     [
@@ -74,6 +91,12 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
       },
     ],
   ]);
+  const notices = new Set(collectLimitNotices(presentations));
+  for (const provider of providersWithLimits(snapshot.providers)) {
+    if (provider.usageLimits?.balance === undefined) continue;
+    const name = provider.displayName?.trim() || String(provider.driver);
+    notices.add(`${name}: ${DSH_GATEWAY_NOTE}`);
+  }
   return {
     readAt,
     cached: true,
@@ -95,6 +118,7 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
               },
             }
           : {}),
+        ...(account.limits.balance ? { balance: reportBalance(account.limits.balance) } : {}),
       },
     })),
     quotaSources: collectHttpQuotaSources(presentations).map((source) => ({
@@ -106,7 +130,7 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
         windows: account.windows.map(reportWindow),
       })),
     })),
-    notices: collectLimitNotices(presentations),
+    notices: [...notices],
   };
 }
 

@@ -244,6 +244,60 @@ export function providersWithLimits(
   );
 }
 
+export function hasDisplayableUsageLimits(limits: ServerProviderUsageLimits): boolean {
+  return (
+    limits.balance !== undefined ||
+    (limits.needsUsageAccess === undefined &&
+      limits.unavailable === undefined &&
+      limits.windows.length > 0)
+  );
+}
+
+const USAGE_BALANCE_AMOUNT = /^-?\d+(?:\.\d+)?$/;
+
+export function formatUsageBalance(amount: unknown, currency: unknown): string | null {
+  if (
+    currency !== "CNY" ||
+    typeof amount !== "string" ||
+    amount.length === 0 ||
+    amount.length > 64 ||
+    USAGE_BALANCE_AMOUNT.exec(amount)?.[0] !== amount
+  ) {
+    return null;
+  }
+  const negative = amount.startsWith("-");
+  const unsigned = negative ? amount.slice(1) : amount;
+  const dot = unsigned.indexOf(".");
+  const wholeRaw = dot === -1 ? unsigned : unsigned.slice(0, dot);
+  const fraction = dot === -1 ? "" : unsigned.slice(dot + 1);
+  const whole = wholeRaw.replace(/^0+(?=\d)/, "");
+  if (whole === "0" && /^0*$/.test(fraction)) return "¥0.00";
+
+  const firstTwo = fraction.padEnd(2, "0").slice(0, 2);
+  if (whole === "0" && firstTwo === "00") return negative ? "-¥0.01" : "<¥0.01";
+
+  let hundredths = (firstTwo.charCodeAt(0) - 48) * 10 + (firstTwo.charCodeAt(1) - 48);
+  let integer = whole;
+  if (negative) {
+    if (fraction.length > 2 && Number(fraction.charAt(2)) >= 5) hundredths += 1;
+    if (hundredths === 100) {
+      hundredths = 0;
+      const digits = integer.split("");
+      let index = digits.length - 1;
+      while (index >= 0 && digits[index] === "9") {
+        digits[index] = "0";
+        index -= 1;
+      }
+      if (index < 0) digits.unshift("1");
+      else digits[index] = String.fromCharCode(digits[index]!.charCodeAt(0) + 1);
+      integer = digits.join("");
+    }
+  }
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fractionText = String(hundredths).padStart(2, "0");
+  return `${negative ? "-" : ""}¥${grouped}.${fractionText}`;
+}
+
 export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
@@ -504,7 +558,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      if (!provider.usageLimits || !hasDisplayableUsageLimits(provider.usageLimits)) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -526,7 +580,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {
-        if (limitsNotice(account.usageLimits) !== null) continue;
+        if (!hasDisplayableUsageLimits(account.usageLimits)) continue;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
@@ -566,13 +620,13 @@ export function unshownFailedHubAccounts(
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
+      if (provider.usageLimits && hasDisplayableUsageLimits(provider.usageLimits)) {
         shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
       }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
-        if (limitsNotice(account.usageLimits) === null) {
+        if (hasDisplayableUsageLimits(account.usageLimits)) {
           shownRows.add(hubRowKey(resolveKey, environmentId, source, account));
         }
       }
@@ -926,6 +980,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
+  if (limits.needsUsageAccess) {
+    return "Allow usage access to show this agent's limits.";
+  }
+  if (limits.balance !== undefined) {
+    return limits.balance.status === "fresh" ? null : "Could not retrieve the DeepSeek balance.";
+  }
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? "This account has no subscription limits.";
   }
@@ -1026,10 +1086,17 @@ export function hasProviderUsageLimits(
   sources: UsageLimitSourceSnapshots,
 ): boolean {
   return (
-    providersWithLimits(providers).some((provider) => provider.driver === driver) ||
+    providersWithLimits(providers).some(
+      (provider) =>
+        provider.driver === driver &&
+        provider.usageLimits !== undefined &&
+        hasDisplayableUsageLimits(provider.usageLimits),
+    ) ||
     sources.some(
       (source) =>
-        source.accounts.some((account) => account.driver === driver) || unreadableHub(source),
+        source.accounts.some(
+          (account) => account.driver === driver && hasDisplayableUsageLimits(account.usageLimits),
+        ) || unreadableHub(source),
     )
   );
 }
@@ -1182,7 +1249,7 @@ export function collectProviderUsageLimits(
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
-      return key && limits.windows.length && !limits.unavailable ? [key] : [];
+      return key && hasDisplayableUsageLimits(limits) ? [key] : [];
     }),
   );
   const accounts: Array<UsageLimitsReport["accounts"][number]> = [];

@@ -37,6 +37,7 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts";
 
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
@@ -124,6 +125,14 @@ function routesToNativeOpenai(config: unknown): boolean {
   );
 }
 
+// Local account proxies still send that login upstream; remote custom providers may not.
+function routesThroughLoopbackProxy(config: unknown): boolean {
+  const baseUrl = codexRouteBaseUrl(config);
+  if (!baseUrl || !URL.canParse(baseUrl)) return false;
+  const url = new URL(baseUrl);
+  return /^https?:$/.test(url.protocol) && isLocalLoopbackHost(url.hostname);
+}
+
 /** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
 export function codexCustomEndpoint(config: unknown): string | undefined {
   const baseUrl = codexRouteBaseUrl(config);
@@ -138,7 +147,9 @@ export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
   config: unknown,
 ): boolean =>
-  account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
+  account.requiresOpenaiAuth &&
+  account.account?.type !== "apiKey" &&
+  (routesToNativeOpenai(config) || routesThroughLoopbackProxy(config));
 
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
 const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;

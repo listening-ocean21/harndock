@@ -26,7 +26,6 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -34,6 +33,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { planAdvanceToNextThread } from "../advanceToNextThread";
+import { settleAndAdvance } from "../settleAndAdvance";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -42,6 +43,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -50,15 +52,23 @@ import {
   useServerConfigs,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import {
+  getSidebarProjectSettingsKey,
+  type SidebarProjectSnapshot,
+} from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { SidebarProjectFolderHeader } from "./sidebar/SidebarProjectFolderHeader";
+import { SidebarProviderGroupHeader } from "./sidebar/SidebarProviderGroupHeader";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
@@ -75,8 +85,10 @@ vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
+vi.mock("../state/threadWorkspace", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
+vi.mock("../sidebarProjectGrouping", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -518,10 +530,15 @@ describe("sidebar render isolation", () => {
       ),
     ).toBe(false);
 
+    const menuShowsProject = (id: string) =>
+      Array.from(document.querySelectorAll('[data-slot="combobox-item"]')).some((item) =>
+        item.textContent?.includes(id),
+      );
+
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await vi.waitFor(() => expect(menuShowsProject("project-095")).toBe(true));
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
@@ -532,14 +549,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await vi.waitFor(() => expect(menuShowsProject("project-095")).toBe(true));
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
-    await expect.element(page.getByText("project-001")).toBeVisible();
+    await vi.waitFor(() => expect(menuShowsProject("project-001")).toBe(true));
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await vi.waitFor(() => expect(menuShowsProject("project-095")).toBe(true));
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
@@ -835,30 +852,33 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+    const settledRows = () => screen.container.querySelectorAll("[data-thread-item]").length;
+    const folderMore = () => screen.getByRole("button", { name: "Show 4 more", exact: true });
+    const globalMore = () => screen.getByRole("button", { name: "Show 25 more", exact: true });
+    await expect.element(folderMore()).toBeInTheDocument();
+    await expect.element(globalMore()).toBeInTheDocument();
+    expect(settledRows()).toBe(6);
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row="settled:more"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBeNull();
+
+    failing = true;
+    await act(() => (globalMore().element() as HTMLButtonElement).click());
     const retryButton = screen.getByRole("button", {
       name: "Could not load older threads. Retry",
       exact: true,
     });
-    const moreButton = screen.getByRole("button", { name: /^Show \d+ more$/ });
-
-    await expect.element(moreButton).toBeInTheDocument();
-    expect(settledRows()).toBe(10);
-
-    failing = true;
-    await act(() => (moreButton.element() as HTMLButtonElement).click());
     await expect.element(retryButton).toBeInTheDocument();
-    expect(settledRows()).toBe(10);
+    expect(settledRows()).toBe(6);
+    await expect.element(folderMore()).toBeInTheDocument();
     await act(() => (retryButton.element() as HTMLButtonElement).click());
-    await expect.element(moreButton).toBeInTheDocument();
-    expect(settledRows()).toBe(35);
+    const showLoaded = screen.getByRole("button", { name: "Show 29 more", exact: true });
+    await expect.element(showLoaded).toBeInTheDocument();
+    expect(settledRows()).toBe(6);
+    await userEvent.click(showLoaded);
+    await expect.poll(settledRows).toBe(35);
   });
 
   // regression: #55393 one offline environment's failed page blocked revealing rows other environments already loaded
@@ -899,28 +919,28 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+    const settledRows = () => screen.container.querySelectorAll("[data-thread-item]").length;
     const more = () =>
       screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
-    await expect.poll(() => more()).not.toBeNull();
-    expect(settledRows()).toBe(10);
+    await expect
+      .element(screen.getByRole("button", { name: "Show 4 more", exact: true }))
+      .toBeInTheDocument();
+    await vi.waitFor(() => expect(more()).not.toBeNull());
+    expect(settledRows()).toBe(6);
 
     await act(() => more().click());
 
+    const showLoaded = screen.getByRole("button", { name: "Show 29 more", exact: true });
+    await expect.element(showLoaded).toBeInTheDocument();
+    expect(settledRows()).toBe(6);
+    await userEvent.click(showLoaded);
     await expect.poll(settledRows).toBe(35);
   });
 });
 
 describe("sidebar settled placement", () => {
   // regression: #57384 a settled thread showed in Active while its environment's config was missing
-  it("keeps a settled thread in Settled while its environment's config has not loaded", async () => {
+  it("keeps a settled thread under its provider folder while its environment's config has not loaded", async () => {
     const activeProject = project("active");
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
@@ -939,22 +959,22 @@ describe("sidebar settled placement", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = () =>
-      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
-    await expect.poll(shelf).not.toBeNull();
-    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    const settledRow = () =>
+      screen.container.querySelector<HTMLElement>('[data-thread-item$="settled-thread"]');
+    await expect.poll(settledRow).not.toBeNull();
 
-    await expect
-      .poll(
-        () =>
-          screen.container.querySelectorAll(
-            '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-          ).length,
-      )
-      .toBe(1);
+    const sidebarRow = settledRow()!.querySelector<HTMLElement>("[data-sidebar-row]")!;
+    const parent = sidebarRow.dataset.sidebarParent!;
+    expect(parent).toMatch(/^folder:/);
+    expect(parent.startsWith("shelf:")).toBe(false);
+    const folder = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${CSS.escape(parent)}"]`,
+    );
+    expect(folder?.dataset.folderEnvironment).toBe("local");
+    expect(folder?.dataset.folderProvider).toBe("local:codex");
+    expect(screen.container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
   });
 });
-
 async function useDesktopViewport() {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
@@ -983,13 +1003,13 @@ describe("sidebar thread card layout", () => {
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [58, 58, 58, 58, 58] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       name: "everything on one line",
@@ -1011,6 +1031,7 @@ describe("sidebar thread card layout", () => {
         hidden: ["environment"],
       },
       heights: [40, 40, 40, 40, 40],
+      showsEnvironment: false,
     },
     {
       name: "fixed height",
@@ -1021,7 +1042,7 @@ describe("sidebar thread card layout", () => {
         // An older layout that kept only one line still means a fixed height.
         keep: ["bottom"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       // A kept line with nothing on it still folds.
@@ -1054,7 +1075,8 @@ describe("sidebar thread card layout", () => {
         ],
         keep: ["middle", "bottom"],
       },
-      heights: [64, 64, 64, 64, 64],
+      heights: [40, 40, 40, 40, 40],
+      showsEnvironment: false,
     },
     {
       name: "fixed height with only agents under the title",
@@ -1065,7 +1087,7 @@ describe("sidebar thread card layout", () => {
         hidden: ["branch", "terminals", "pullRequest", "issues", "time"],
         keep: ["middle", "bottom"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       // The time keeps a sparse card's last line, so that line never folds.
@@ -1075,20 +1097,22 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["branch", "spacer", "time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
+      timeLine: "bottom" as const,
+      timeInTopSlot: false,
     },
     {
       // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
+      reserved: [78, 78, 78, 78, 78],
     },
     {
       // Same height reserves the second line on every card.
       name: "title wrapping, same height",
       layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // On the top line hover controls narrow the title, so it reserves both lines to not jump.
@@ -1110,7 +1134,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -1122,6 +1146,7 @@ describe("sidebar thread card layout", () => {
         hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
       },
       heights: [40, 58, 58, 58, 58],
+      showsEnvironment: false,
     },
     {
       name: "compact forms",
@@ -1139,7 +1164,7 @@ describe("sidebar thread card layout", () => {
         middle: [],
         bottom: ["title", "branch", "pullRequest", "issues", "agents"],
       },
-      heights: [62, 62, 62, 62, 62],
+      heights: [58, 58, 58, 58, 58],
     },
     // Threads on two machines show the environment; the long thread lives on the second one.
     {
@@ -1149,7 +1174,7 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
       environments: 2,
     },
     {
@@ -1285,8 +1310,6 @@ describe("sidebar thread card layout", () => {
         </div>
       </SidebarProvider>,
     );
-    const working = screen.getByRole("button", { name: "Working 1" });
-    if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
@@ -1333,17 +1356,28 @@ describe("sidebar thread card layout", () => {
           );
         }
       }
-      if ("top" in layout && layout.top.at(-1) === "time") {
-        const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
-        expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
+      const timeInTopSlot = "timeInTopSlot" in row ? row.timeInTopSlot : true;
+      const topContent = card.querySelector<HTMLElement>(
+        ":scope > div:first-child > div:first-child",
+      )!;
+      if (timeInTopSlot) {
+        expect(
+          topContent.querySelector('[class~="shrink-[0.01]"]'),
+          `${state}: time outside the status slot`,
+        ).toBeNull();
+      } else {
+        expect(
+          topContent.querySelector('[class~="shrink-[0.01]"]'),
+          `${state}: top line time`,
+        ).toBeNull();
+        expect(
+          card.querySelector(':scope > div:last-child [class~="shrink-[0.01]"]'),
+          `${state}: inline time on the bottom line`,
+        ).not.toBeNull();
       }
       if (state === "working") {
         // The status takes the time's place: on its line, or the top line when the time is hidden.
-        const timeLine =
-          (["middle", "bottom"] as const).find(
-            (line) =>
-              line in layout && (layout as Record<string, string[]>)[line]!.includes("time"),
-          ) ?? "top";
+        const timeLine = "timeLine" in row ? row.timeLine : "top";
         const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
         let working: Node | null = null;
         while (working === null && walker.nextNode()) {
@@ -1352,14 +1386,11 @@ describe("sidebar thread card layout", () => {
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
         expect(statusLine, "working: line holding the status").toBe(
-          timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
+          timeLine === "top" ? 0 : lines.length - 1,
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
-      const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
-        resolved[line].some((token) => token.id === "environment"),
-      );
+      const placesEnvironment = "showsEnvironment" in row ? row.showsEnvironment : true;
       const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";
       const showsEnvironment =
         card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
@@ -1452,11 +1483,6 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
-    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(workingToggle);
-    }
-
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
     await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
 
@@ -1478,16 +1504,13 @@ describe("sidebar thread group collapse", () => {
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
   it("expands a group in Snoozed without collapsing it in Active", async () => {
     using stack = new DisposableStack();
-    for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
-      const previous = window.localStorage.getItem(key);
-      stack.defer(() =>
-        previous === null
-          ? window.localStorage.removeItem(key)
-          : window.localStorage.setItem(key, previous),
-      );
-    }
+    const previous = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
+        : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previous),
+    );
     window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
 
     const proj = project("t3code");
     const group = { id: "shared-group", name: "Shared Group" };
@@ -1536,7 +1559,7 @@ describe("sidebar thread group collapse", () => {
 
     const heading = (section: string) =>
       screen.container.querySelector<HTMLButtonElement>(
-        `button[data-sidebar-row="group:${section}:shared-group"]`,
+        `button[data-sidebar-row$=":group:${section}:shared-group"]`,
       )!;
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(heading("snoozed"));
@@ -1615,4 +1638,2086 @@ describe("sidebar thread project name", () => {
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
   });
+});
+
+describe("sidebar provider and directory grouping", () => {
+  const resetSidebarState = (stack: DisposableStack) => {
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    useUiStateStore.setState({ projectExpandedById: {} });
+  };
+  const resetCollapseStorage = (stack: DisposableStack) => {
+    const previous = [
+      [
+        "t3code:sidebar:collapsed-groups",
+        window.localStorage.getItem("t3code:sidebar:collapsed-groups"),
+      ],
+      [
+        "t3code:sidebar:collapsed-providers",
+        window.localStorage.getItem("t3code:sidebar:collapsed-providers"),
+      ],
+    ] as const;
+    for (const [key] of previous) window.localStorage.removeItem(key);
+    stack.defer(() => {
+      for (const [key, value] of previous) {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      }
+    });
+  };
+  it("groups active threads by provider, then project folder, and omits empty folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claude");
+    const thread = (id: string, target: Project, instanceId: ProviderInstanceId) =>
+      makeThreadFixture({
+        environmentId: target.environmentId,
+        id: ThreadId.make(id),
+        projectId: target.id,
+        title: id,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "test-model" },
+      });
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("a-codex-alpha", alpha, codex),
+      thread("b-codex-beta", beta, codex),
+      thread("c-claude-alpha", alpha, claude),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("a-codex-alpha").first()).toBeVisible();
+    const container = screen.container;
+    const providerRows = [
+      ...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]'),
+    ];
+    expect(providerRows.map((row) => row.dataset.providerGroup)).toEqual([
+      "local:codex",
+      "local:claude",
+    ]);
+    const ordered = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-provider-group"] [data-sidebar-row], ' +
+          '[data-testid="sidebar-project-folder"] [data-sidebar-row], ' +
+          "[data-thread-item] [data-sidebar-row]",
+      ),
+    ].map((row) => row.dataset.sidebarRow);
+    expect(ordered).toHaveLength(8);
+    expect(ordered[0]).toBe("provider:local:codex");
+    expect(ordered[1]).toMatch(/^folder:local:codex:/);
+    expect(ordered[2]).toBe("local:a-codex-alpha");
+    expect(ordered[3]).toMatch(/^folder:local:codex:/);
+    expect(ordered[4]).toBe("local:b-codex-beta");
+    expect(ordered[5]).toBe("provider:local:claude");
+    expect(ordered[6]).toMatch(/^folder:local:claude:/);
+    expect(ordered[7]).toBe("local:c-claude-alpha");
+
+    const folderButtons = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] [data-sidebar-row]',
+      ),
+    ];
+    expect(folderButtons).toHaveLength(3);
+    expect(folderButtons.map((row) => row.dataset.projectFolder)).toEqual([
+      `local:${alpha.workspaceRoot}`,
+      `local:${beta.workspaceRoot}`,
+      `local:${alpha.workspaceRoot}`,
+    ]);
+    expect(folderButtons.map((row) => row.dataset.sidebarParent)).toEqual([
+      "provider:local:codex",
+      "provider:local:codex",
+      "provider:local:claude",
+    ]);
+    expect(folderButtons.map((row) => row.dataset.folderProvider)).toEqual([
+      "local:codex",
+      "local:codex",
+      "local:claude",
+    ]);
+    expect(
+      folderButtons.some(
+        (row) =>
+          row.dataset.folderProvider === "local:claude" &&
+          row.dataset.projectFolder === `local:${beta.workspaceRoot}`,
+      ),
+    ).toBe(false);
+    expect(folderButtons[0]?.dataset.projectFolder).toBe(folderButtons[2]?.dataset.projectFolder);
+    expect(folderButtons[0]?.dataset.sidebarRow).not.toBe(folderButtons[2]?.dataset.sidebarRow);
+
+    const folderItems = [
+      ...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-project-folder"]'),
+    ];
+    expect(providerRows.map((row) => row.dataset.sidebarNesting)).toEqual([undefined, undefined]);
+    expect(folderItems.map((item) => item.dataset.sidebarNesting)).toEqual([
+      "provider",
+      "provider",
+      "provider",
+    ]);
+    expect(folderItems[0]?.className).toContain("mx-3");
+    const providerButtonClass = providerRows[0]?.querySelector("button")?.className ?? "";
+    const folderButtonClass = folderItems[0]?.querySelector("button")?.className ?? "";
+    expect(providerButtonClass).toContain("rounded-xl");
+    expect(providerButtonClass).toContain("border-sidebar-border");
+    expect(providerButtonClass).toContain("shadow-sm");
+    expect(folderButtonClass).toContain("rounded-lg");
+    expect(folderButtonClass).toContain("border-sidebar-foreground/10");
+    expect(folderButtonClass).toContain("bg-sidebar-control-surface/60");
+    expect(folderButtonClass).toContain("shadow-none");
+    expect(folderButtonClass).not.toContain("shadow-sm");
+
+    const threadRows = [...container.querySelectorAll<HTMLElement>("[data-thread-item]")];
+    expect(threadRows).toHaveLength(3);
+    for (const row of threadRows) {
+      expect(row.querySelector('[data-testid="sidebar-row-card"]')).not.toBeNull();
+    }
+    expect(threadRows.map((row) => row.dataset.sidebarNesting)).toEqual([
+      "folder",
+      "folder",
+      "folder",
+    ]);
+    expect(threadRows[0]?.className).toContain("ps-5");
+    expect(threadRows[0]?.className).toContain("after:start-[1.125rem]");
+    expect(
+      threadRows.map(
+        (row) => row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent,
+      ),
+    ).toEqual([
+      folderButtons[0]?.dataset.sidebarRow,
+      folderButtons[1]?.dataset.sidebarRow,
+      folderButtons[2]?.dataset.sidebarRow,
+    ]);
+    const allRowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
+      (row) => row.dataset.sidebarRow,
+    );
+    expect(new Set(allRowIds).size).toBe(allRowIds.length);
+  });
+
+  it("hides duplicate folder identity but keeps subfolder and mismatched icon identity", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const local = EnvironmentId.make("local");
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: local, label: "This Mac" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    const repositoryIdentity = (name: string, rootPath?: string) => ({
+      canonicalKey: `github.com/example/${name}`,
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: `https://github.com/example/${name}.git`,
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "example",
+      name,
+      displayName: name,
+      ...(rootPath === undefined ? {} : { rootPath }),
+    });
+    const demoIdentity = repositoryIdentity("demo-repo", "/projects/demo-repo");
+    const demoRoot = {
+      ...project("demo-root"),
+      environmentId: local,
+      title: "demo-repo",
+      workspaceRoot: "/projects/demo-repo",
+      repositoryIdentity: demoIdentity,
+    };
+    const storefront = {
+      ...project("storefront"),
+      environmentId: local,
+      title: "storefront",
+      workspaceRoot: "/projects/demo-repo/apps/storefront",
+      repositoryIdentity: demoIdentity,
+    };
+    const sameNameSubfolder = {
+      ...project("same-name-subfolder"),
+      environmentId: local,
+      title: "demo-repo",
+      workspaceRoot: "/projects/demo-repo/apps/same-name-subfolder",
+      repositoryIdentity: demoIdentity,
+    };
+    const iconIdentity = repositoryIdentity("icon-group");
+    const iconFirst = {
+      ...project("icon-first"),
+      environmentId: local,
+      title: "icon-group",
+      workspaceRoot: "/projects/icon-first",
+      repositoryIdentity: iconIdentity,
+      projectIcon: { kind: "monogram" as const, text: "A1", color: "blue" as const },
+    };
+    const iconSecond = {
+      ...project("icon-second"),
+      environmentId: local,
+      title: "icon-group",
+      workspaceRoot: "/projects/icon-second",
+      repositoryIdentity: iconIdentity,
+      projectIcon: { kind: "monogram" as const, text: "B2", color: "green" as const },
+    };
+    const iconPlain = {
+      ...project("icon-plain"),
+      environmentId: local,
+      title: "icon-group",
+      workspaceRoot: "/projects/icon-plain",
+      repositoryIdentity: iconIdentity,
+    };
+    const faviconIdentity = repositoryIdentity("favicon-group");
+    const faviconFirst = {
+      ...project("favicon-first"),
+      environmentId: local,
+      title: "favicon-group",
+      workspaceRoot: "/projects/favicon-first",
+      repositoryIdentity: faviconIdentity,
+      faviconPath: "favicon.png",
+    };
+    const faviconSecond = {
+      ...project("favicon-second"),
+      environmentId: local,
+      title: "favicon-group",
+      workspaceRoot: "/projects/favicon-second",
+      repositoryIdentity: faviconIdentity,
+      faviconPath: "favicon.png",
+    };
+    const codex = ProviderInstanceId.make("codex");
+    const thread = (id: string, target: Project) =>
+      makeThreadFixture({
+        environmentId: target.environmentId,
+        id: ThreadId.make(id),
+        projectId: target.id,
+        title: id,
+        providerInstanceId: codex,
+        modelSelection: { instanceId: codex, model: "test-model" },
+      });
+    const threads = [
+      thread("root-thread", demoRoot),
+      thread("storefront-thread", storefront),
+      thread("same-name-subfolder-thread", sameNameSubfolder),
+      thread("icon-first-thread", iconFirst),
+      thread("icon-second-thread", iconSecond),
+      thread("icon-plain-thread", iconPlain),
+      thread("favicon-first-thread", faviconFirst),
+      thread("favicon-second-thread", faviconSecond),
+    ];
+    vi.mocked(useProjects).mockReturnValue([
+      demoRoot,
+      storefront,
+      sameNameSubfolder,
+      iconFirst,
+      iconSecond,
+      iconPlain,
+      faviconFirst,
+      faviconSecond,
+    ]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [local, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: demoRoot.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("root-thread").first()).toBeVisible();
+    const item = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`)!;
+    const card = (id: string) =>
+      item(id).querySelector<HTMLElement>('[data-testid="sidebar-row-card"]')!;
+    const showsProjectName = (id: string, name: string) =>
+      [...card(id).querySelectorAll("span")].some(
+        (span) => span.textContent === name && !span.closest('[aria-hidden="true"]'),
+      );
+    const rowLabel = (id: string) =>
+      item(id).querySelector<HTMLElement>("[data-sidebar-row]")?.getAttribute("aria-label") ?? "";
+
+    expect(showsProjectName("root-thread", "demo-repo")).toBe(false);
+    expect(card("root-thread").querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(rowLabel("root-thread")).toContain("demo-repo");
+    expect(Math.round(item("root-thread").getBoundingClientRect().height)).toBe(58);
+
+    expect(showsProjectName("storefront-thread", "storefront")).toBe(true);
+    expect(
+      card("storefront-thread").querySelector('[data-slot="project-monogram"]'),
+    ).not.toBeNull();
+    expect(rowLabel("storefront-thread")).toContain("storefront");
+    expect(Math.round(item("storefront-thread").getBoundingClientRect().height)).toBe(82);
+
+    expect(showsProjectName("same-name-subfolder-thread", "demo-repo")).toBe(true);
+    expect(
+      card("same-name-subfolder-thread").querySelector('[data-slot="project-monogram"]'),
+    ).not.toBeNull();
+    expect(rowLabel("same-name-subfolder-thread")).toContain("demo-repo");
+
+    expect(showsProjectName("icon-first-thread", "icon-group")).toBe(false);
+    expect(card("icon-first-thread").querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(showsProjectName("icon-second-thread", "icon-group")).toBe(true);
+    expect(
+      card("icon-second-thread")
+        .querySelector('[data-slot="project-monogram"]')
+        ?.textContent?.trim(),
+    ).toBe("B2");
+    expect(showsProjectName("icon-plain-thread", "icon-group")).toBe(true);
+    expect(
+      card("icon-plain-thread").querySelector('[data-slot="project-monogram"]'),
+    ).not.toBeNull();
+
+    expect(showsProjectName("favicon-first-thread", "favicon-group")).toBe(false);
+    expect(showsProjectName("favicon-second-thread", "favicon-group")).toBe(true);
+    expect(
+      card("favicon-second-thread").querySelector('[data-slot="project-monogram"], img'),
+    ).not.toBeNull();
+  });
+
+  it.each([
+    { name: "with meta line", layout: {}, outlineHeight: 54, outlineHint: 42 },
+    {
+      name: "without meta line",
+      layout: {
+        hidden: [
+          "branch:wide",
+          "environment:wide",
+          "terminals",
+          "subagents",
+          "pullRequest",
+          "issues",
+          "agents",
+        ],
+      },
+      outlineHeight: 36,
+      outlineHint: 24,
+    },
+  ])("hides repeated project icons on slim and outline rows $name", async (row) => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+      sidebarRowLayout: row.layout,
+    });
+    const local = EnvironmentId.make("local");
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/demo-repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/demo-repo.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "example",
+      name: "demo-repo",
+      displayName: "demo-repo",
+      rootPath: "/projects/demo-repo",
+    };
+    const demoRoot = {
+      ...project("demo-root"),
+      environmentId: local,
+      title: "demo-repo",
+      workspaceRoot: "/projects/demo-repo",
+      repositoryIdentity,
+    };
+    const storefront = {
+      ...project("storefront"),
+      environmentId: local,
+      title: "storefront",
+      workspaceRoot: "/projects/demo-repo/apps/storefront",
+      repositoryIdentity,
+    };
+    const codex = ProviderInstanceId.make("codex");
+    const thread = (
+      id: string,
+      target: Project,
+      overrides: Partial<Parameters<typeof makeThreadFixture>[0]> = {},
+    ) =>
+      makeThreadFixture({
+        environmentId: local,
+        id: ThreadId.make(id),
+        projectId: target.id,
+        title: id,
+        providerInstanceId: codex,
+        modelSelection: { instanceId: codex, model: "test-model" },
+        ...overrides,
+      });
+    const threads = [
+      thread("root-group-1", demoRoot, { group: { id: "root-group", name: "Root group" } }),
+      thread("root-group-2", demoRoot, { group: { id: "root-group", name: "Root group" } }),
+      thread("storefront-group-1", storefront, {
+        group: { id: "storefront-group", name: "Storefront group" },
+      }),
+      thread("storefront-group-2", storefront, {
+        group: { id: "storefront-group", name: "Storefront group" },
+      }),
+      thread("root-settled", demoRoot, {
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+      thread("storefront-settled", storefront, {
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ];
+    vi.mocked(useProjects).mockReturnValue([demoRoot, storefront]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [local, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: demoRoot.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("root-settled").first()).toBeVisible();
+    const item = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`)!;
+    const rowLabel = (id: string) =>
+      item(id).querySelector<HTMLElement>("[data-sidebar-row]")?.getAttribute("aria-label") ?? "";
+
+    expect(item("root-settled").querySelector('[data-testid="sidebar-row-slim"]')).not.toBeNull();
+    expect(item("root-settled").querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(rowLabel("root-settled")).toMatch(/, demo-repo$/);
+    expect(Math.round(item("root-settled").getBoundingClientRect().height)).toBe(36);
+    expect(
+      item("storefront-settled").querySelector('[data-testid="sidebar-row-slim"]'),
+    ).not.toBeNull();
+    expect(
+      item("storefront-settled").querySelector('[data-slot="project-monogram"]'),
+    ).not.toBeNull();
+    expect(rowLabel("storefront-settled")).toMatch(/, storefront$/);
+
+    const rootOutline = item("root-group-1").querySelector<HTMLElement>(
+      '[data-testid="sidebar-row-outline"]',
+    )!;
+    const storefrontOutline = item("storefront-group-1").querySelector<HTMLElement>(
+      '[data-testid="sidebar-row-outline"]',
+    )!;
+    expect(rootOutline).not.toBeNull();
+    expect(rootOutline.closest("li")?.querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(rowLabel("root-group-1")).toMatch(/, demo-repo$/);
+    expect(
+      storefrontOutline.closest("li")?.querySelector('[data-slot="project-monogram"]'),
+    ).not.toBeNull();
+    expect(rowLabel("storefront-group-1")).toMatch(/, storefront$/);
+    expect(Math.round(item("root-group-1").getBoundingClientRect().height)).toBe(row.outlineHeight);
+    expect(Math.round(item("storefront-group-1").getBoundingClientRect().height)).toBe(
+      row.outlineHeight,
+    );
+    expect(
+      Number.parseFloat(getComputedStyle(rootOutline).containIntrinsicSize.replace("auto ", "")),
+    ).toBe(row.outlineHint);
+    const rootGroupHeading = screen.container.querySelector<HTMLElement>(
+      'button[data-sidebar-row$=":group:active:root-group"]',
+    )!;
+    expect(Math.round(rootGroupHeading.closest("li")!.getBoundingClientRect().height)).toBe(36);
+  });
+
+  it("keeps every status under each used provider and omits empty project folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarWorkingShelfEnabled: true,
+      sidebarProjectSortOrder: "manual",
+    });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const gamma = project("gamma");
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claude");
+    const thread = (
+      id: string,
+      target: Project,
+      providerInstanceId: ProviderInstanceId,
+      overrides: Partial<Parameters<typeof makeThreadFixture>[0]> = {},
+    ) =>
+      makeThreadFixture({
+        environmentId: target.environmentId,
+        id: ThreadId.make(id),
+        projectId: target.id,
+        title: id,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+        ...overrides,
+      });
+    const threads = [
+      thread("pinned-codex", alpha, codex, { pinnedAt: "2026-01-01T00:00:00.000Z" }),
+      thread("active-codex", alpha, codex),
+      thread("working-codex", alpha, codex, {
+        runtime: {
+          status: "running",
+          activeRunId: null,
+          providerInstanceId: codex,
+          providerName: "Codex",
+          lastError: null,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      }),
+      thread("snoozed-codex", alpha, codex, {
+        snoozedAt: "2026-01-01T00:00:00.000Z",
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+      }),
+      thread("settled-codex", alpha, codex, {
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+      thread("plain-claude", beta, claude),
+    ];
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, gamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("pinned-codex").first()).toBeVisible();
+    const container = screen.container;
+    expect(
+      [...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]')].map(
+        (row) => row.dataset.providerGroup,
+      ),
+    ).toEqual(["local:codex", "local:claude"]);
+
+    const folderButtons = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] [data-sidebar-row]',
+      ),
+    ];
+    expect(folderButtons).toHaveLength(2);
+    expect(folderButtons.map((row) => row.dataset.folderProvider)).toEqual([
+      "local:codex",
+      "local:claude",
+    ]);
+    expect(folderButtons.map((row) => row.dataset.projectFolder)).toEqual([
+      `local:${alpha.workspaceRoot}`,
+      `local:${beta.workspaceRoot}`,
+    ]);
+    expect(container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
+
+    const folderButton = (providerKey: string, target: Project) =>
+      container.querySelector<HTMLElement>(
+        `[data-testid="sidebar-project-folder"] [data-sidebar-row][data-folder-provider="${providerKey}"][data-project-folder="local:${target.workspaceRoot}"]`,
+      );
+    const followingThreads = (button: HTMLElement | null) => {
+      const items: HTMLElement[] = [];
+      let node = button?.closest("li")?.nextElementSibling;
+      while (node instanceof HTMLElement && node.matches("[data-thread-item]")) {
+        items.push(node);
+        node = node.nextElementSibling;
+      }
+      return items;
+    };
+
+    const codexAlpha = followingThreads(folderButton("local:codex", alpha));
+    expect(codexAlpha.map((row) => row.dataset.sidebarSection)).toEqual([
+      "pinned",
+      "active",
+      "working",
+      "snoozed",
+      "settled",
+    ]);
+    expect(codexAlpha.map((row) => row.dataset.threadItem)).toEqual([
+      "local:pinned-codex",
+      "local:active-codex",
+      "local:working-codex",
+      "local:snoozed-codex",
+      "local:settled-codex",
+    ]);
+    expect(folderButton("local:codex", beta)).toBeNull();
+    expect(folderButton("local:codex", gamma)).toBeNull();
+    expect(folderButton("local:claude", alpha)).toBeNull();
+    expect(folderButton("local:claude", gamma)).toBeNull();
+    expect(
+      followingThreads(folderButton("local:claude", beta)).map((row) => row.dataset.threadItem),
+    ).toEqual(["local:plain-claude"]);
+
+    const folderIds = new Set(folderButtons.map((row) => row.dataset.sidebarRow));
+    const threadRows = [...container.querySelectorAll<HTMLElement>("[data-thread-item]")];
+    expect(threadRows).toHaveLength(6);
+    for (const row of threadRows) {
+      expect(
+        folderIds.has(row.querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.sidebarParent!),
+      ).toBe(true);
+    }
+    const allRowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
+      (row) => row.dataset.sidebarRow,
+    );
+    expect(new Set(allRowIds).size).toBe(allRowIds.length);
+  });
+
+  it("hides empty project directories for every environment when no threads exist", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const local = project("web");
+    const remoteId = EnvironmentId.make("remote");
+    const remote = {
+      ...project("api"),
+      environmentId: remoteId,
+      title: "api",
+      workspaceRoot: "/projects/api",
+    };
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: local.environmentId, label: "Laptop" },
+      { environmentId: remoteId, label: "Studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([local, remote]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local.environmentId, projectId: local.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    expect(container.querySelectorAll('[data-testid="sidebar-provider-group"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="sidebar-project-folder"]')).toHaveLength(0);
+    expect(container.querySelector("[data-thread-item]")).toBeNull();
+    expect(container.textContent).not.toContain("No project");
+    expect(container.textContent).not.toContain("api");
+  });
+
+  it("hides remote empty project folders beside local provider folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const local = project("web");
+    const remoteId = EnvironmentId.make("remote");
+    const remote = {
+      ...project("api"),
+      environmentId: remoteId,
+      title: "api",
+      workspaceRoot: "/projects/api",
+    };
+    const localThread = threadShell(local.id, 0);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: local.environmentId, label: "Laptop" },
+      { environmentId: remoteId, label: "Studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([local, remote]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([localThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local.environmentId, projectId: local.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
+    const container = screen.container;
+    expect(
+      [...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]')].map(
+        (row) => row.dataset.providerGroup,
+      ),
+    ).toEqual(["local:codex"]);
+    const folderButtons = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] [data-sidebar-row]',
+      ),
+    ];
+    expect(folderButtons).toHaveLength(1);
+    expect(folderButtons[0]?.dataset.sidebarRow).toBe(
+      `folder:local:codex:local:${local.workspaceRoot}`,
+    );
+    expect(folderButtons[0]?.dataset.sidebarParent).toBe("provider:local:codex");
+    expect(folderButtons[0]?.dataset.folderProvider).toBe("local:codex");
+    expect(container.querySelector('[data-folder-environment="remote"]')).toBeNull();
+    expect(container.textContent).not.toContain("Studio");
+    const threadRow = container.querySelector<HTMLElement>('[data-thread-item="local:thread-0"]')!;
+    expect(threadRow.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent).toBe(
+      folderButtons[0]?.dataset.sidebarRow,
+    );
+  });
+
+  it("renders only directories with threads across 10 used providers and unmounts collapsed subtrees", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const projects = Array.from({ length: 50 }, (_, index) =>
+      project(`dir-${String(index).padStart(2, "0")}`),
+    );
+    const threads = Array.from({ length: 10 }, (_, index) => {
+      const providerInstanceId = ProviderInstanceId.make(`provider-${index}`);
+      return makeThreadFixture({
+        environmentId: projects[index]!.environmentId,
+        id: ThreadId.make(`thread-provider-${index}`),
+        projectId: projects[index]!.id,
+        title: `Provider ${index}`,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+      });
+    });
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: projects[0]!.environmentId, projectId: projects[0]!.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    const started = performance.now();
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    await expect
+      .poll(() => container.querySelectorAll('[data-testid="sidebar-project-folder"]').length)
+      .toBe(10);
+    const initialMs = performance.now() - started;
+    expect(initialMs).toBeLessThan(1000);
+    const rowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
+      (row) => row.dataset.sidebarRow,
+    );
+    expect(rowIds).toHaveLength(30);
+    expect(new Set(rowIds).size).toBe(rowIds.length);
+    expect(container.textContent).not.toContain("dir-10");
+
+    const provider0 = container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row="provider:local:provider-0"]',
+    )!;
+    const collapseStarted = performance.now();
+    await act(() => provider0.click());
+    const collapseMs = performance.now() - collapseStarted;
+    expect(collapseMs).toBeLessThan(1000);
+    expect(container.querySelectorAll('[data-testid="sidebar-project-folder"]')).toHaveLength(9);
+    expect(
+      [
+        ...container.querySelectorAll<HTMLElement>(
+          '[data-sidebar-row^="folder:local:provider-0:"]',
+        ),
+      ].filter((row) => row.closest('[aria-hidden="true"]') === null),
+    ).toHaveLength(0);
+
+    const provider1Thread = container.querySelector<HTMLElement>(
+      '[data-thread-item="local:thread-provider-1"]',
+    )!;
+    const provider1FolderId =
+      provider1Thread.querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.sidebarParent!;
+    const provider1Folder = container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="${CSS.escape(provider1FolderId)}"]`,
+    )!;
+    const folderCollapseStarted = performance.now();
+    await act(() => provider1Folder.click());
+    const folderCollapseMs = performance.now() - folderCollapseStarted;
+    expect(folderCollapseMs).toBeLessThan(1000);
+    expect(container.querySelector('[data-thread-item="local:thread-provider-1"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="sidebar-project-folder"]')).toHaveLength(9);
+  });
+
+  it("binds directory copy path and project settings to its environment member", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const local = project("web");
+    vi.mocked(useProjects).mockReturnValue([local]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(local.id, 0)]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local.environmentId, projectId: local.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const showContextMenu = vi.fn().mockResolvedValue("copy-path");
+    using _api = vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: showContextMenu, close: vi.fn() },
+    } as never);
+    using _copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const readProjectSettingsKey = vi.mocked(getSidebarProjectSettingsKey);
+    readProjectSettingsKey.mockClear();
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    await expect
+      .poll(() => container.querySelectorAll('[data-testid="sidebar-project-folder"]').length)
+      .toBe(1);
+    const folder = container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="folder:local:codex:local:${local.workspaceRoot}"]`,
+    )!;
+    const openMenu = () =>
+      act(() => {
+        folder.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 10,
+            clientY: 20,
+          }),
+        );
+      });
+
+    await openMenu();
+    await vi.waitFor(() => expect(_copy).toHaveBeenCalledWith(local.workspaceRoot));
+    expect(showContextMenu).toHaveBeenCalledOnce();
+    expect(showContextMenu.mock.calls[0]?.[0]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "copy-path" }),
+        expect.objectContaining({ id: "project-settings" }),
+      ]),
+    );
+
+    showContextMenu.mockResolvedValueOnce("project-settings");
+    await openMenu();
+    await vi.waitFor(() =>
+      expect(readProjectSettingsKey.mock.lastCall?.[3]).toEqual(
+        scopeProjectRef(local.environmentId, local.id),
+      ),
+    );
+    expect(showContextMenu).toHaveBeenCalledTimes(2);
+    expect(readProjectSettingsKey.mock.lastCall?.[3]).toEqual(
+      scopeProjectRef(local.environmentId, local.id),
+    );
+  });
+
+  it("only opens the move dialog when a thread is dropped on its own provider's folder", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claude");
+    const mover = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("mover"),
+      projectId: alpha.id,
+      title: "mover",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+    });
+    const claudeBetaThread = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("claude-beta"),
+      projectId: beta.id,
+      title: "claude-beta",
+      providerInstanceId: claude,
+      modelSelection: { instanceId: claude, model: "test-model" },
+    });
+    using _connected = vi.mocked(useConnectedEnvironmentIds).mockReturnValue([alpha.environmentId]);
+    using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    using _canMove = vi.mocked(canMoveThreadWorkspace).mockReturnValue(true);
+    using _openWorkspace = vi.mocked(openThreadWorkspaceDialog).mockImplementation(() => {});
+    const codexBetaResident = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("codex-beta-resident"),
+      projectId: beta.id,
+      title: "codex-beta-resident",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+    });
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([mover, claudeBetaThread, codexBetaResident]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    const folderButton = (providerKey: string, target: Project) =>
+      container.querySelector<HTMLElement>(
+        `button[data-sidebar-row="folder:${providerKey}:local:${target.workspaceRoot}"]`,
+      )!;
+    await expect.poll(() => container.querySelectorAll("[data-thread-item]").length).toBe(3);
+    const claudeBeta = folderButton("local:claude", beta);
+    const codexBeta = folderButton("local:codex", beta);
+    expect(claudeBeta.dataset.folderProvider).toBe("local:claude");
+    expect(codexBeta.dataset.folderProvider).toBe("local:codex");
+    const list = container.querySelector<HTMLElement>('ul[role="presentation"]')!;
+    const listRect = list.getBoundingClientRect();
+    const elementFromPoint = vi.spyOn(document, "elementFromPoint");
+    stack.defer(() => elementFromPoint.mockRestore());
+    const pointer = (type: string, x: number, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+        buttons,
+        clientX: x,
+        clientY: y,
+      });
+    const dragTo = async (target: HTMLElement) => {
+      const source = container.querySelector<HTMLElement>('[data-thread-item="local:mover"]')!;
+      const sourceRect = source.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const start = {
+        x: sourceRect.left + sourceRect.width / 2,
+        y: sourceRect.top + sourceRect.height / 2,
+      };
+      const end = {
+        x: listRect.left + listRect.width / 2,
+        y: targetRect.top + targetRect.height / 2,
+      };
+      elementFromPoint.mockReturnValue(target);
+      await act(() => {
+        source.dispatchEvent(pointer("pointerdown", start.x, start.y, 1));
+        document.dispatchEvent(pointer("pointermove", end.x, end.y, 1));
+      });
+      await act(() => {
+        document.dispatchEvent(pointer("pointermove", end.x, end.y, 1));
+      });
+      const highlighted = target.hasAttribute("data-thread-move-over");
+      await act(() => {
+        document.dispatchEvent(pointer("pointerup", end.x, end.y, 0));
+      });
+      return highlighted;
+    };
+
+    expect(await dragTo(claudeBeta)).toBe(false);
+    expect(claudeBeta.hasAttribute("data-thread-move-over")).toBe(false);
+    expect(codexBeta.hasAttribute("data-thread-move-over")).toBe(false);
+    expect(_openWorkspace).not.toHaveBeenCalled();
+
+    expect(await dragTo(codexBeta)).toBe(true);
+    expect(_openWorkspace).toHaveBeenCalledExactlyOnceWith(
+      scopeThreadRef(alpha.environmentId, mover.id),
+      "project",
+      beta.id,
+    );
+  });
+
+  it("hides descendants through group, folder, and provider collapse", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    resetSidebarState(stack);
+    resetCollapseStorage(stack);
+    const proj = project("alpha");
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: proj.environmentId, label: "This Mac" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    const codex = ProviderInstanceId.make("codex");
+    const group = { id: "shared-group", name: "Shared Group" };
+    const threads = Array.from({ length: 8 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(`group-${index}`),
+        projectId: proj.id,
+        title: `group-${index}`,
+        providerInstanceId: codex,
+        modelSelection: { instanceId: codex, model: "test-model" },
+        activeOrderKey: `order-${index}`,
+        group,
+      }),
+    );
+    const routeThread = threads[7]!;
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          proj.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(proj.environmentId, routeThread.id),
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: scopeThreadRef(proj.environmentId, routeThread.id),
+    });
+    const routeReveal = { observedKey: null, pendingKey: null };
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={routeReveal} />
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    const providerRowId = "provider:local:codex";
+    const folderRowId = `folder:local:codex:local:${proj.workspaceRoot}`;
+    const groupRowId = `${folderRowId}:group:active:shared-group`;
+    const liveButton = (rowId: string) =>
+      [
+        ...container.querySelectorAll<HTMLButtonElement>(`button[data-sidebar-row="${rowId}"]`),
+      ].find((button) => button.closest('[aria-hidden="true"]') === null);
+    const threadItem = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+    const threadRow = (id: string) =>
+      threadItem(id)?.querySelector<HTMLElement>("[data-sidebar-row]");
+    const visibleThreads = () => container.querySelectorAll("[data-thread-item]");
+    const rowParent = (item: HTMLElement | null) =>
+      item?.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent;
+    const providerButton = () => liveButton(providerRowId)!;
+    const folderButton = () => liveButton(folderRowId)!;
+    const groupButton = () => liveButton(groupRowId)!;
+    const showMoreButton = () => liveButton(`${folderRowId}:more`);
+
+    await expect.poll(() => threadItem("group-7") !== null).toBe(true);
+    await vi.waitFor(() => expect(routeReveal.pendingKey).toBeNull());
+    expect(visibleThreads()).toHaveLength(7);
+    expect(threadItem("group-6")).toBeNull();
+    expect(rowParent(threadItem("group-7"))).toBe(groupRowId);
+    expect(threadRow("group-7")?.getAttribute("aria-current")).toBe("page");
+    expect(groupButton().dataset.sidebarParent).toBe(folderRowId);
+    expect(threadItem("group-7")?.dataset.sidebarNesting).toBe("folder");
+    expect(threadItem("group-0")?.dataset.sidebarNesting).toBe("folder");
+    expect(showMoreButton()?.textContent).toContain("Show 1 more");
+
+    await userEvent.click(showMoreButton()!);
+    await vi.waitFor(() => expect(visibleThreads()).toHaveLength(8));
+    expect(threadItem("group-6")?.dataset.sidebarNesting).toBe("folder");
+    expect(showMoreButton()?.textContent).toContain("Show less");
+
+    await userEvent.click(groupButton());
+    await vi.waitFor(() => expect(groupButton().getAttribute("aria-expanded")).toBe("false"));
+    expect(groupButton().dataset.sidebarParent).toBe(folderRowId);
+    expect(visibleThreads()).toHaveLength(0);
+
+    await userEvent.click(groupButton());
+    await vi.waitFor(() => expect(groupButton().getAttribute("aria-expanded")).toBe("true"));
+    expect(visibleThreads()).toHaveLength(8);
+    expect(threadItem("group-6")).not.toBeNull();
+    expect(threadRow("group-7")?.getAttribute("aria-current")).toBe("page");
+
+    await userEvent.click(groupButton());
+    await vi.waitFor(() => expect(groupButton().getAttribute("aria-expanded")).toBe("false"));
+    expect(visibleThreads()).toHaveLength(0);
+
+    await userEvent.click(folderButton());
+    await vi.waitFor(() => expect(folderButton().getAttribute("aria-expanded")).toBe("false"));
+    expect(liveButton(groupRowId)).toBeUndefined();
+    expect(visibleThreads()).toHaveLength(0);
+    expect(folderButton().querySelector<HTMLElement>('[aria-label="8"]')?.textContent).toBe("8");
+
+    await userEvent.click(providerButton());
+    await vi.waitFor(() => expect(providerButton().getAttribute("aria-expanded")).toBe("false"));
+    expect(container.querySelector('[data-testid="sidebar-project-folder"]')).toBeNull();
+    expect(liveButton(folderRowId)).toBeUndefined();
+    expect(liveButton(groupRowId)).toBeUndefined();
+    expect(visibleThreads()).toHaveLength(0);
+    expect(providerButton().querySelector<HTMLElement>('[aria-label="8"]')?.textContent).toBe("8");
+    expect(routeReveal.pendingKey).toBeNull();
+
+    await userEvent.click(providerButton());
+    await vi.waitFor(() => expect(providerButton().getAttribute("aria-expanded")).toBe("true"));
+    expect(folderButton().getAttribute("aria-expanded")).toBe("false");
+    expect(liveButton(groupRowId)).toBeUndefined();
+    expect(visibleThreads()).toHaveLength(0);
+
+    await userEvent.click(folderButton());
+    await vi.waitFor(() => expect(folderButton().getAttribute("aria-expanded")).toBe("true"));
+    expect(groupButton().getAttribute("aria-expanded")).toBe("false");
+    expect(visibleThreads()).toHaveLength(0);
+
+    await userEvent.click(groupButton());
+    await vi.waitFor(() => expect(groupButton().getAttribute("aria-expanded")).toBe("true"));
+    expect(visibleThreads()).toHaveLength(8);
+    expect(threadItem("group-6")).not.toBeNull();
+    expect(rowParent(threadItem("group-7"))).toBe(groupRowId);
+    expect(threadRow("group-7")?.getAttribute("aria-current")).toBe("page");
+    expect(showMoreButton()?.textContent).toContain("Show less");
+    expect(routeReveal.pendingKey).toBeNull();
+  });
+
+  describe("collapsed thread navigation", () => {
+    const createThreadRouter = (initialEntry: string) => {
+      const root = createRootRoute({
+        component: () => (
+          <SidebarProvider>
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </SidebarProvider>
+        ),
+      });
+      return createRouter({
+        routeTree: root.addChildren([
+          createRoute({ getParentRoute: () => root, path: "/" }),
+          createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+        ]),
+        history: createMemoryHistory({ initialEntries: [initialEntry] }),
+        disableGlobalCatchBoundary: true,
+      });
+    };
+
+    const renderWithRouter = (router: ReturnType<typeof createThreadRouter>) =>
+      render(
+        <I18nProvider>
+          <RouterProvider router={router} />
+        </I18nProvider>,
+        { router: false },
+      );
+
+    const activeThread = (
+      proj: Project,
+      id: string,
+      providerInstanceId: ProviderInstanceId,
+      order: string,
+      groupId: string,
+    ) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+        activeOrderKey: order,
+        group: { id: groupId, name: groupId },
+      });
+
+    it("keeps keyboard traversal and numbered jumps on visible rows after group collapse", async () => {
+      using stack = new DisposableStack();
+      resetCollapseStorage(stack);
+      resetSidebarState(stack);
+
+      const proj = project("alpha");
+      const codex = ProviderInstanceId.make("codex");
+      const current = activeThread(proj, "current", codex, "order-0", "group-a");
+      const next = activeThread(proj, "next", codex, "order-1", "group-b");
+      const currentRef = scopeThreadRef(proj.environmentId, current.id);
+      const handleNewThread = vi.fn().mockResolvedValue(null);
+      vi.mocked(useProjects).mockReturnValue([proj]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([current, next]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            proj.environmentId,
+            { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: currentRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread,
+        routeDraftId: null,
+        routeThreadRef: currentRef,
+      });
+
+      const router = createThreadRouter("/local/current");
+      await using screen = await renderWithRouter(router);
+      const container = screen.container;
+      const threadItem = (id: string) =>
+        container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+      const groupButton = (id: string) =>
+        container.querySelector<HTMLButtonElement>(
+          `button[data-sidebar-row$=":group:active:${id}"]`,
+        )!;
+      await expect
+        .poll(() => threadItem("current") !== null && threadItem("next") !== null)
+        .toBe(true);
+
+      await userEvent.click(groupButton("group-a"));
+      await vi.waitFor(() =>
+        expect(groupButton("group-a").getAttribute("aria-expanded")).toBe("false"),
+      );
+      expect(threadItem("current")).toBeNull();
+      expect(threadItem("next")).not.toBeNull();
+
+      const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+      await userEvent.keyboard(`{${modifier}>}1{/${modifier}}`);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/next"));
+
+      await act(() =>
+        router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: proj.environmentId, threadId: current.id },
+        }),
+      );
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/current"));
+      await userEvent.keyboard(`{${modifier}>}{Shift>}{BracketLeft}{/Shift}{/${modifier}}`);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/next"));
+
+      await act(() =>
+        router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: proj.environmentId, threadId: current.id },
+        }),
+      );
+      await userEvent.click(groupButton("group-a"));
+      await vi.waitFor(() =>
+        expect(groupButton("group-a").getAttribute("aria-expanded")).toBe("true"),
+      );
+      expect(threadItem("current")).not.toBeNull();
+      expect(threadItem("next")).not.toBeNull();
+
+      await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/next"));
+      await userEvent.keyboard(`{${modifier}>}1{/${modifier}}`);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/current"));
+      expect(handleNewThread).not.toHaveBeenCalled();
+    });
+
+    it.each(["group", "folder", "provider"] as const)(
+      "advances to the next visible thread after %s collapse hides the open thread",
+      async (collapse) => {
+        using stack = new DisposableStack();
+        resetCollapseStorage(stack);
+        resetSidebarState(stack);
+
+        const alpha = project("alpha");
+        const beta = project("beta");
+        const codex = ProviderInstanceId.make("codex");
+        const claude = ProviderInstanceId.make("claude");
+        const current = activeThread(alpha, "current", codex, "order-0", "group-a");
+        const next = activeThread(beta, "next", claude, "order-1", "group-b");
+        const currentRef = scopeThreadRef(alpha.environmentId, current.id);
+        const handleNewThread = vi.fn().mockResolvedValue(null);
+        vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+        vi.mocked(useQuietThreadShells).mockReturnValue([current, next]);
+        vi.mocked(useServerConfigs).mockReturnValue(
+          new Map([
+            [
+              alpha.environmentId,
+              { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+            ],
+          ]),
+        );
+        vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: currentRef });
+        vi.mocked(useHandleNewThread).mockReturnValue({
+          activeDraftThread: null,
+          activeThread: null,
+          defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+          defaultProjectFallbackReady: true,
+          handleNewThread,
+          routeDraftId: null,
+          routeThreadRef: currentRef,
+        });
+        vi.mocked(readThreadShell).mockImplementation((ref) => {
+          if (ref.environmentId === current.environmentId && ref.threadId === current.id) {
+            return current;
+          }
+          if (ref.environmentId === next.environmentId && ref.threadId === next.id) {
+            return next;
+          }
+          return null;
+        });
+        stack.defer(() => vi.mocked(readThreadShell).mockReset());
+
+        const router = createThreadRouter("/local/current");
+        await using screen = await renderWithRouter(router);
+        const container = screen.container;
+        const threadItem = (id: string) =>
+          container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+        await expect
+          .poll(() => threadItem("current") !== null && threadItem("next") !== null)
+          .toBe(true);
+        expect(
+          [...container.querySelectorAll<HTMLElement>("[data-thread-item]")].map(
+            (item) => item.dataset.threadItem,
+          ),
+        ).toEqual(["local:current", "local:next"]);
+
+        const collapseButton = () => {
+          if (collapse === "group") {
+            return container.querySelector<HTMLButtonElement>(
+              'button[data-sidebar-row$=":group:active:group-a"]',
+            )!;
+          }
+          if (collapse === "folder") {
+            return container.querySelector<HTMLButtonElement>(
+              `button[data-sidebar-row="folder:local:codex:local:${alpha.workspaceRoot}"]`,
+            )!;
+          }
+          return container.querySelector<HTMLButtonElement>(
+            'button[data-sidebar-row="provider:local:codex"]',
+          )!;
+        };
+        await userEvent.click(collapseButton());
+        await vi.waitFor(() =>
+          expect(collapseButton().getAttribute("aria-expanded")).toBe("false"),
+        );
+        expect(threadItem("current")).toBeNull();
+        expect(threadItem("next")).not.toBeNull();
+
+        const advance = planAdvanceToNextThread(currentRef);
+        expect(advance).not.toBeNull();
+        await act(() => {
+          advance!();
+        });
+        await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/next"));
+        expect(handleNewThread).not.toHaveBeenCalled();
+      },
+    );
+
+    it("falls back to a new thread in the hidden current project when no visible candidate remains", async () => {
+      using stack = new DisposableStack();
+      resetCollapseStorage(stack);
+      resetSidebarState(stack);
+
+      const alpha = project("alpha");
+      const codex = ProviderInstanceId.make("codex");
+      const current = activeThread(alpha, "current", codex, "order-0", "group-a");
+      const currentRef = scopeThreadRef(alpha.environmentId, current.id);
+      const handleNewThread = vi.fn().mockResolvedValue(null);
+      vi.mocked(useProjects).mockReturnValue([alpha]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([current]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            alpha.environmentId,
+            { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: currentRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread,
+        routeDraftId: null,
+        routeThreadRef: currentRef,
+      });
+
+      const router = createThreadRouter("/local/current");
+      await using screen = await renderWithRouter(router);
+      const container = screen.container;
+      const threadItem = () =>
+        container.querySelector<HTMLElement>('[data-thread-item="local:current"]');
+      const providerButton = () =>
+        container.querySelector<HTMLButtonElement>(
+          'button[data-sidebar-row="provider:local:codex"]',
+        )!;
+      await expect.poll(() => threadItem() !== null).toBe(true);
+      await userEvent.click(providerButton());
+      await vi.waitFor(() => expect(providerButton().getAttribute("aria-expanded")).toBe("false"));
+      expect(threadItem()).toBeNull();
+
+      const advance = planAdvanceToNextThread(currentRef);
+      expect(advance).not.toBeNull();
+      await act(() => {
+        advance!();
+      });
+      expect(handleNewThread).toHaveBeenCalledExactlyOnceWith({
+        environmentId: alpha.environmentId,
+        projectId: alpha.id,
+      });
+      expect(router.state.location.pathname).toBe("/local/current");
+    });
+
+    it("wraps to the remaining visible thread when settling the collapsed last thread", async () => {
+      using stack = new DisposableStack();
+      resetCollapseStorage(stack);
+      resetSidebarState(stack);
+
+      const alpha = project("alpha");
+      const beta = project("beta");
+      const codex = ProviderInstanceId.make("codex");
+      const current = activeThread(beta, "current", codex, "order-1", "group-b");
+      const next = activeThread(alpha, "next", codex, "order-0", "group-a");
+      const currentRef = scopeThreadRef(alpha.environmentId, current.id);
+      const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+      vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([current, next]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            alpha.environmentId,
+            { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: currentRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: currentRef,
+      });
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+      vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+      vi.mocked(readThreadShell).mockImplementation((ref) => {
+        const thread =
+          ref.environmentId === current.environmentId && ref.threadId === current.id
+            ? current
+            : ref.environmentId === next.environmentId && ref.threadId === next.id
+              ? next
+              : null;
+        if (thread === null) return null;
+        return thread === current && settle.mock.calls.length > 0
+          ? { ...current, settledOverride: "settled" as const, settledAt: current.createdAt }
+          : thread;
+      });
+      stack.defer(() => {
+        vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+        vi.mocked(readThreadShell).mockReset();
+        vi.mocked(useOrchestrationCommand).mockReset();
+      });
+
+      const router = createThreadRouter("/local/current");
+      await using screen = await renderWithRouter(router);
+      const container = screen.container;
+      const threadItem = (id: string) =>
+        container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+      const folderButton = () =>
+        container.querySelector<HTMLButtonElement>(
+          `button[data-sidebar-row="folder:local:codex:local:${beta.workspaceRoot}"]`,
+        )!;
+      await expect
+        .poll(() => threadItem("current") !== null && threadItem("next") !== null)
+        .toBe(true);
+      expect(
+        [...container.querySelectorAll<HTMLElement>("[data-thread-item]")].map(
+          (item) => item.dataset.threadItem,
+        ),
+      ).toEqual(["local:next", "local:current"]);
+
+      await userEvent.click(folderButton());
+      await vi.waitFor(() => expect(folderButton().getAttribute("aria-expanded")).toBe("false"));
+      expect(threadItem("current")).toBeNull();
+      expect(threadItem("next")).not.toBeNull();
+      await vi.waitFor(() => expect(planAdvanceToNextThread(currentRef)).not.toBeNull());
+
+      expect(settleAndAdvance(currentRef)).toBe(true);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/next"));
+      expect(settle).toHaveBeenCalledExactlyOnceWith({
+        environmentId: current.environmentId,
+        input: { threadId: current.id },
+      });
+    });
+
+    it("keeps a pending route reveal until the collapsed current thread mounts", async () => {
+      using stack = new DisposableStack();
+      resetCollapseStorage(stack);
+      resetSidebarState(stack);
+      window.localStorage.setItem(
+        "t3code:sidebar:collapsed-providers",
+        JSON.stringify(["local:codex"]),
+      );
+      const scrollIntoView = vi
+        .spyOn(HTMLElement.prototype, "scrollIntoView")
+        .mockImplementation(() => {});
+      stack.defer(() => scrollIntoView.mockRestore());
+
+      const alpha = project("alpha");
+      const codex = ProviderInstanceId.make("codex");
+      const current = activeThread(alpha, "current", codex, "order-0", "group-a");
+      const currentRef = scopeThreadRef(alpha.environmentId, current.id);
+      vi.mocked(useProjects).mockReturnValue([alpha]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([current]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            alpha.environmentId,
+            { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: currentRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: currentRef,
+      });
+      const routeReveal = { observedKey: null, pendingKey: null };
+
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={routeReveal} />
+        </SidebarProvider>,
+      );
+      const container = screen.container;
+      const threadItem = () =>
+        container.querySelector<HTMLElement>('[data-thread-item="local:current"]');
+      const providerButton = () =>
+        container.querySelector<HTMLButtonElement>(
+          'button[data-sidebar-row="provider:local:codex"]',
+        )!;
+      await expect.poll(() => providerButton().getAttribute("aria-expanded")).toBe("false");
+      expect(threadItem()).toBeNull();
+      expect(routeReveal.pendingKey).toBe("local:current");
+
+      await userEvent.click(providerButton());
+      await vi.waitFor(() => expect(threadItem() !== null).toBe(true));
+      await vi.waitFor(() => expect(routeReveal.pendingKey).toBeNull());
+      expect(scrollIntoView).toHaveBeenCalled();
+
+      scrollIntoView.mockClear();
+      await userEvent.click(providerButton());
+      await vi.waitFor(() => expect(providerButton().getAttribute("aria-expanded")).toBe("false"));
+      expect(threadItem()).toBeNull();
+      await userEvent.click(providerButton());
+      await vi.waitFor(() => expect(threadItem() !== null).toBe(true));
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(routeReveal.pendingKey).toBeNull();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps provider-level thread groups nested under their provider without a folder guide line", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const codex = ProviderInstanceId.make("codex");
+    const orphanThread = makeThreadFixture({
+      environmentId: EnvironmentId.make("local"),
+      id: ThreadId.make("orphan-thread"),
+      projectId: ProjectId.make("missing-project"),
+      title: "Orphan thread in a group",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+      activeOrderKey: "orphan-order-0",
+      group: { id: "orphan-group", name: "Orphan Group" },
+    });
+    vi.mocked(useProjects).mockReturnValue([]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([orphanThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: orphanThread.environmentId,
+        projectId: orphanThread.projectId,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    await expect.poll(() => container.querySelector("[data-thread-item]") !== null).toBe(true);
+    const groupButton = container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="provider:local:codex:group:active:orphan-group"]',
+    )!;
+    const groupItem = groupButton.closest<HTMLElement>("li")!;
+    const threadItem = container.querySelector<HTMLElement>(
+      '[data-thread-item="local:orphan-thread"]',
+    )!;
+    expect(container.querySelectorAll('[data-testid="sidebar-provider-group"]')).toHaveLength(1);
+    expect(groupItem.dataset.sidebarNesting).toBe("provider");
+    expect(groupItem.className).toContain("ps-2.5");
+    expect(groupItem.className).not.toContain("after:start-[1.125rem]");
+    expect(threadItem.dataset.sidebarNesting).toBe("provider");
+    expect(threadItem.className).toContain("ps-5");
+    expect(threadItem.className).not.toContain("after:start-[1.125rem]");
+  });
+
+  it("lays out provider, folder, and thread rows as nested layers without horizontal overflow", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarProjectSortOrder: "manual",
+    });
+    const remoteId = EnvironmentId.make("remote");
+    const longProject = {
+      ...project("layered-project"),
+      title: "超长项目目录名称 with an intentionally long suffix",
+      workspaceRoot: "C:\\Projects\\超长项目目录名称 with an intentionally long suffix",
+    };
+    const remoteProject = {
+      ...project("remote-directory"),
+      environmentId: remoteId,
+      title: "Remote directory",
+      workspaceRoot: "/projects/remote-directory",
+    };
+    const codex = ProviderInstanceId.make("codex");
+    const thread = makeThreadFixture({
+      environmentId: longProject.environmentId,
+      id: ThreadId.make("layered-thread"),
+      projectId: longProject.id,
+      title:
+        "超长线程标题 that should truncate without pushing status or controls out of the sidebar",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+    });
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: longProject.environmentId, label: "Laptop" },
+      { environmentId: remoteId, label: "Remote Studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([longProject, remoteProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          longProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: longProject.environmentId, projectId: longProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const layout = (width: "w-52" | "w-64") => (
+      <SidebarProvider>
+        <div data-testid="sidebar-frame" className={`${width} min-w-0 overflow-hidden`}>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    const spanWithText = (root: HTMLElement, text: string) =>
+      [...root.querySelectorAll("span")].find((span) => span.textContent === text)!;
+
+    await using screen = await render(layout("w-52"));
+    const container = screen.container;
+    await expect
+      .poll(() => container.querySelector('[data-thread-item="local:layered-thread"]') !== null)
+      .toBe(true);
+    const providerButton = () =>
+      container.querySelector<HTMLElement>('button[data-sidebar-row="provider:local:codex"]')!;
+    const folderButton = () =>
+      container.querySelector<HTMLElement>('button[data-folder-provider="local:codex"]')!;
+    const threadItem = () =>
+      container.querySelector<HTMLElement>('[data-thread-item="local:layered-thread"]')!;
+    const threadSurface = () =>
+      threadItem().querySelector<HTMLElement>('[data-testid="sidebar-row-card"]')!;
+
+    expect(providerButton().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    expect(folderButton().getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    expect(providerButton().getBoundingClientRect().left).toBeLessThan(
+      folderButton().getBoundingClientRect().left,
+    );
+    expect(threadSurface().getBoundingClientRect().left).toBeGreaterThan(
+      folderButton().getBoundingClientRect().left,
+    );
+    expect(threadItem().dataset.sidebarNesting).toBe("folder");
+    const guide = getComputedStyle(threadItem(), "::after");
+    expect(guide.width).toBe("1px");
+    expect(guide.content).not.toBe("none");
+    expect(guide.pointerEvents).toBe("none");
+    expect(providerButton().scrollWidth).toBeLessThanOrEqual(providerButton().clientWidth);
+    expect(folderButton().scrollWidth).toBeLessThanOrEqual(folderButton().clientWidth);
+    expect(threadItem().scrollWidth).toBeLessThanOrEqual(threadItem().clientWidth);
+    expect(getComputedStyle(spanWithText(providerButton(), "Laptop")).display).toBe("none");
+
+    await screen.rerender(layout("w-64"));
+    expect(getComputedStyle(spanWithText(providerButton(), "Laptop")).display).not.toBe("none");
+    expect(providerButton().scrollWidth).toBeLessThanOrEqual(providerButton().clientWidth);
+    expect(folderButton().scrollWidth).toBeLessThanOrEqual(folderButton().clientWidth);
+    expect(threadItem().scrollWidth).toBeLessThanOrEqual(threadItem().clientWidth);
+  });
+
+  it("keeps provider and folder headers within narrow and default sidebars and swaps collapsed counts for the new-thread action", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+
+    const codex = ProviderInstanceId.make("codex");
+    const longProject = {
+      ...project("long-directory"),
+      title: "超长项目目录名称 with an intentionally long suffix",
+      workspaceRoot: "C:\\Projects\\超长项目目录名称 with an intentionally long suffix",
+    };
+    const group: SidebarProjectSnapshot = {
+      ...longProject,
+      projectKey: `local:${longProject.workspaceRoot}`,
+      displayName: longProject.title,
+      groupedProjectCount: 1,
+      environmentPresence: "local-only",
+      allRemoteMembersAreDesktopLocal: false,
+      allRemoteMembersAreWsl: false,
+      memberProjects: [],
+      memberProjectRefs: [scopeProjectRef(longProject.environmentId, longProject.id)],
+      remoteEnvironmentLabels: [],
+      pinned: true,
+      archived: false,
+    };
+    const hiddenThreads = Array.from({ length: 1000 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: longProject.environmentId,
+        id: ThreadId.make(`hidden-${index}`),
+        projectId: longProject.id,
+        title: `Hidden thread ${index}`,
+        providerInstanceId: codex,
+        modelSelection: { instanceId: codex, model: "test-model" },
+        ...(index === 0
+          ? {
+              runtime: {
+                status: "running",
+                activeRunId: null,
+                providerInstanceId: codex,
+                providerName: "Codex",
+                lastError: null,
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            }
+          : {}),
+      }),
+    );
+    const folderRowId = "folder:local:codex:local:long-directory";
+    const renderHeaders = (width: "w-52" | "w-64", hiddenCount: number) => (
+      <SharedTooltipProvider>
+        <div data-testid="header-frame" className={`${width} p-2`}>
+          <ul className="flex flex-col gap-px">
+            <SidebarProviderGroupHeader
+              providerKey="local:codex"
+              displayName="Long provider display name for layout"
+              environmentLabel="Remote Studio"
+              accentColor="#336699"
+              count={hiddenCount}
+              collapsed={false}
+              onToggle={vi.fn()}
+            />
+            <SidebarProjectFolderHeader
+              group={group}
+              providerKey="local:codex"
+              environmentId={longProject.environmentId}
+              projectId={longProject.id}
+              environmentLabel="Remote Studio Environment"
+              canNewThread
+              rowId={folderRowId}
+              collapsed
+              hiddenThreads={hiddenThreads.slice(0, hiddenCount)}
+              onDragProject={undefined}
+              draggedProject={undefined}
+              onDropProject={vi.fn()}
+              onToggle={vi.fn()}
+              onNewThread={vi.fn()}
+              onContextMenu={vi.fn()}
+            />
+          </ul>
+        </div>
+      </SharedTooltipProvider>
+    );
+    const spanWithText = (root: HTMLElement, text: string) =>
+      [...root.querySelectorAll("span")].find((span) => span.textContent === text)!;
+
+    await using screen = await render(renderHeaders("w-52", 1000));
+    const container = screen.container;
+    const frame = () => container.querySelector<HTMLElement>('[data-testid="header-frame"]')!;
+    const providerButton = () =>
+      frame().querySelector<HTMLElement>('button[data-sidebar-row="provider:local:codex"]')!;
+    const folderButton = () => frame().querySelector<HTMLElement>("button[data-project-folder]")!;
+
+    expect(providerButton().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    expect(folderButton().getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    expect(providerButton().scrollWidth).toBeLessThanOrEqual(providerButton().clientWidth);
+    expect(folderButton().scrollWidth).toBeLessThanOrEqual(folderButton().clientWidth);
+    expect(providerButton().style.getPropertyValue("--sidebar-provider-accent")).toBe("#336699");
+    expect(getComputedStyle(spanWithText(providerButton(), "Remote Studio")).display).toBe("none");
+    expect(
+      getComputedStyle(spanWithText(folderButton(), "Remote Studio Environment")).display,
+    ).toBe("none");
+
+    const providerCount = providerButton().querySelector<HTMLElement>('[aria-label="1000"]')!;
+    const folderCount = folderButton().querySelector<HTMLElement>('[aria-label="1000"]')!;
+    expect(providerCount.textContent).toBe("999+");
+    expect(folderCount.textContent).toBe("999+");
+    expect(folderCount.className).toContain("pointer-coarse:hidden");
+    expect(
+      [...folderButton().closest("li")!.querySelectorAll("span")].some((span) =>
+        span.classList.contains("pointer-coarse:opacity-100"),
+      ),
+    ).toBe(true);
+
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      await userEvent.hover(folderButton());
+      await vi.waitFor(() => expect(getComputedStyle(folderCount).display).toBe("none"));
+      const action = frame().querySelector<HTMLElement>(
+        `[data-sidebar-action-for="${folderRowId}"]`,
+      )!;
+      const actionHost = action.parentElement!;
+      await vi.waitFor(() => expect(getComputedStyle(actionHost).opacity).toBe("1"));
+      const actionIcon = action.querySelector("svg")!;
+      const chevron = folderButton().lastElementChild!;
+      expect(actionIcon.getBoundingClientRect().right).toBeLessThanOrEqual(
+        chevron.getBoundingClientRect().left,
+      );
+      expect(folderButton().scrollWidth).toBeLessThanOrEqual(folderButton().clientWidth);
+
+      await userEvent.unhover(folderButton());
+      await vi.waitFor(() => expect(getComputedStyle(folderCount).display).not.toBe("none"));
+      await act(() => action.focus());
+      await vi.waitFor(() => expect(getComputedStyle(folderCount).display).toBe("none"));
+      expect(getComputedStyle(actionHost).opacity).toBe("1");
+      await act(() => action.blur());
+    }
+
+    await screen.rerender(renderHeaders("w-64", 999));
+    expect(providerButton().scrollWidth).toBeLessThanOrEqual(providerButton().clientWidth);
+    expect(folderButton().scrollWidth).toBeLessThanOrEqual(folderButton().clientWidth);
+    expect(getComputedStyle(spanWithText(providerButton(), "Remote Studio")).display).not.toBe(
+      "none",
+    );
+    expect(
+      getComputedStyle(spanWithText(folderButton(), "Remote Studio Environment")).display,
+    ).not.toBe("none");
+    const providerCount999 = providerButton().querySelector<HTMLElement>('[aria-label="999"]')!;
+    const folderCount999 = folderButton().querySelector<HTMLElement>('[aria-label="999"]')!;
+    expect(providerCount999.textContent).toBe("999");
+    expect(folderCount999.textContent).toBe("999");
+  });
+});
+
+it("pins the scheduled tasks link above the scrollable sidebar and activates it", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: false,
+  });
+  const activeProject = project("active");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: {
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+    },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  const link = screen.getByRole("link", { name: /Scheduled tasks/ });
+  await expect.element(link).toBeVisible();
+  const linkElement = link.element() as HTMLAnchorElement;
+  expect(linkElement.closest('[data-slot="sidebar-content"]')).toBeNull();
+  expect(linkElement.querySelector('[role="img"][aria-label="Pinned"]')).not.toBeNull();
+
+  await userEvent.click(link);
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe("/settings/scheduled-tasks"),
+  );
+  await expect.element(link).toHaveAttribute("data-active", "true");
+  await expect.element(link).toHaveAttribute("aria-current", "page");
 });

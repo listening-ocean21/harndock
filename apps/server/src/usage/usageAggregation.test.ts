@@ -228,6 +228,43 @@ describe("UsageAggregator", () => {
       ["other", 1, ["session-a"]],
     ]);
   });
+
+  it("saturates accumulated token, cost, and unpriced totals at the largest safe integer", () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const maxTotals = {
+      uncachedInputTokens: max,
+      cachedInputTokens: max,
+      cacheCreationTokens: max,
+      outputTokens: max,
+      reasoningTokens: max,
+    };
+    const priced = record({ totals: maxTotals, reportedCostUsd: max, speed: "fast" });
+    const [pricedBucket] = aggregate([priced, priced]).buckets;
+    expect(pricedBucket?.totals).toEqual(maxTotals);
+    expect(pricedBucket?.costUsd).toBe(max);
+    expect(pricedBucket?.fastCostUsd).toBe(max);
+    expect(pricedBucket?.records).toBe(2);
+
+    const unpriced = record({ model: "unpriced-model", totals: maxTotals });
+    const [unpricedBucket] = aggregate([unpriced, unpriced]).buckets;
+    expect(unpricedBucket?.totals).toEqual(maxTotals);
+    expect(unpricedBucket?.unpricedTokens).toBe(max);
+    expect(unpricedBucket?.records).toBe(2);
+
+    const options = {
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+    };
+    const entries = preAggregateFileRecords([unpriced], options).buckets;
+    const cached = new UsageAggregator(options);
+    for (const entry of [...entries, ...entries]) cached.addPreAggregated(entry);
+    const [mergedBucket] = cached.finish().buckets;
+    expect(mergedBucket?.totals).toEqual(maxTotals);
+    expect(mergedBucket?.unpricedTokens).toBe(max);
+    expect(mergedBucket?.records).toBe(2);
+  });
 });
 
 describe("makeUsageDayFormatter", () => {

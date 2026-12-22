@@ -54,7 +54,12 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import {
+  type ProviderUsageScan,
+  totalTokens,
+  type UsageRecord,
+} from "@t3tools/provider-core/server/usage";
+import { BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as UsageService from "./UsageService.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
@@ -346,6 +351,26 @@ function makeFakeCursor() {
 function cursorSource(summary: { readonly sources: readonly UsageSource[] }) {
   return summary.sources.find((source) => source.fingerprint.provider === "cursor");
 }
+
+const patchUsageReader = (reader: object, patch: Readonly<Record<string, unknown>>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const previous = Object.keys(patch).map((key) => ({
+        key,
+        exists: Reflect.has(reader, key),
+        value: Reflect.get(reader, key) as unknown,
+      }));
+      for (const [key, value] of Object.entries(patch)) Reflect.set(reader, key, value);
+      return previous;
+    }),
+    (previous) =>
+      Effect.sync(() => {
+        for (const entry of previous) {
+          if (entry.exists) Reflect.set(reader, entry.key, entry.value);
+          else Reflect.deleteProperty(reader, entry.key);
+        }
+      }),
+  );
 
 const seedCodexHistory = (input: {
   id: string;
@@ -3436,7 +3461,13 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, cursorSecret);
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
-          assert.include(persistedText, piSessionDir);
+          const persisted = JSON.parse(persistedText) as {
+            readonly entries: ReadonlyArray<{ readonly key: string }>;
+          };
+          const persistedKeys = JSON.stringify(
+            persisted.entries.map((entry) => JSON.parse(entry.key) as unknown),
+          );
+          assert.include(persistedKeys, JSON.stringify(piSessionDir).slice(1, -1));
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
@@ -3850,5 +3881,211 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
+  );
+
+  it.effect(
+    "filters transcript readers by instance for access requests and transcript directories",
+    () =>
+      Effect.gen(function* () {
+        const { home } = yield* setup;
+        const keepHome = NodePath.join(home, "claude-keep");
+        const dropHome = NodePath.join(home, "claude-drop");
+        const askHome = NodePath.join(home, "claude-ask");
+        const askDropHome = NodePath.join(home, "claude-ask-drop");
+        yield* Effect.promise(async () => {
+          for (const [root, id, outputTokens] of [
+            [keepHome, 1, 11],
+            [dropHome, 2, 100],
+            [askDropHome, 3, 200],
+          ] as const) {
+            const projectDir = NodePath.join(root, "projects");
+            await NodeFSP.mkdir(projectDir, { recursive: true });
+            await NodeFSP.writeFile(
+              NodePath.join(projectDir, "session.jsonl"),
+              claudeLine(id, outputTokens),
+            );
+          }
+          await NodeFSP.mkdir(NodePath.join(askHome, "projects"), { recursive: true });
+        });
+
+        yield* Effect.gen(function* () {
+          const claudeInstance = (
+            homePath: string,
+            usageAccess?: "allowed",
+          ): ProviderInstanceConfig => ({
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { homePath },
+            ...(usageAccess === undefined ? {} : { usageAccess }),
+          });
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          yield* Effect.flatMap(settingsService.getSettings, (current) =>
+            settingsService.updateSettings({
+              providerInstances: {
+                ...current.providerInstances,
+                [ProviderInstanceId.make("claude-keep")]: claudeInstance(keepHome, "allowed"),
+                [ProviderInstanceId.make("claude-drop")]: claudeInstance(dropHome, "allowed"),
+                [ProviderInstanceId.make("claude-ask")]: claudeInstance(askHome),
+                [ProviderInstanceId.make("claude-ask-drop")]: claudeInstance(askDropHome),
+                [ProviderInstanceId.make("codex")]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: { homePath: NodePath.join(home, "codex") },
+                },
+              },
+            }),
+          );
+
+          const claudeDriver = BUILT_IN_USAGE_DRIVERS.find(
+            (driver) => driver.driverKind === ProviderDriverKind.make("claudeAgent"),
+          );
+          const reader = claudeDriver?.usage;
+          if (reader?.kind !== "transcripts") {
+            throw new Error("expected Claude transcript reader");
+          }
+          const originalDirectories = reader.directories;
+          const directoryCalls: string[] = [];
+          yield* patchUsageReader(reader, {
+            appliesToInstance: (instance: Parameters<typeof originalDirectories>[0]) =>
+              instance.instanceId === "claude-keep" || instance.instanceId === "claude-ask",
+            directories: (
+              instance: Parameters<typeof originalDirectories>[0],
+              options: Parameters<typeof originalDirectories>[1],
+            ) => {
+              directoryCalls.push(instance.instanceId);
+              return originalDirectories(instance, options);
+            },
+          });
+
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual([...directoryCalls].sort(), ["claude-ask", "claude-keep"]);
+          assert.deepStrictEqual(summary.accessRequests, [
+            {
+              instanceId: ProviderInstanceId.make("claude-ask"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              provider: "claude",
+              paths: [NodePath.join(askHome, "projects")],
+            },
+          ]);
+          assert.strictEqual(totalOutputTokens(summary), 11);
+          const keepResolved = yield* Effect.promise(() =>
+            NodeFSP.realpath(NodePath.join(keepHome, "projects")),
+          );
+          const claudeSources = summary.sources.filter(
+            (source) => source.fingerprint.provider === "claude",
+          );
+          assert.strictEqual(claudeSources.length, 1);
+          assert.strictEqual(claudeSources[0]?.fingerprint.resolvedHomePath, keepResolved);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-applies-to-instance",
+              home,
+              settings: { providerInstances: {} },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("filters scan readers by instance and preserves malformed record counts", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* Effect.gen(function* () {
+        const cursorDriver = BUILT_IN_USAGE_DRIVERS.find(
+          (driver) => driver.driverKind === ProviderDriverKind.make("cursor"),
+        );
+        const reader = cursorDriver?.usage;
+        if (reader?.kind !== "scan") {
+          throw new Error("expected Cursor scan reader");
+        }
+        const originalScan = reader.scan;
+        const scanCalls: string[][] = [];
+        const timestampMs = Date.parse("2026-08-01T10:00:00Z");
+        const record = (outputTokens: number, dedupeKey: string): UsageRecord => ({
+          provider: "cursor",
+          timestampMs,
+          model: "claude-fable-5",
+          sessionId: "synthetic-session",
+          totals: {
+            uncachedInputTokens: 0,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens,
+            reasoningTokens: 0,
+          },
+          reportedCostUsd: null,
+          speed: "standard",
+          dedupeKey,
+        });
+        yield* patchUsageReader(reader, {
+          appliesToInstance: (instance: Parameters<typeof originalScan>[0]["instances"][number]) =>
+            instance.instanceId === "cursor-keep",
+          scan: (input: Parameters<typeof originalScan>[0]) => {
+            scanCalls.push(input.instances.map((instance) => String(instance.instanceId)));
+            return Effect.succeed<readonly ProviderUsageScan[]>([
+              {
+                dir: "/synthetic/cursor-scan",
+                volumeId: "synthetic-cursor-volume",
+                files: [
+                  {
+                    path: "/synthetic/cursor-a.jsonl",
+                    records: [record(7, "cursor-synthetic-a")],
+                    malformedRecords: [timestampMs],
+                  },
+                  {
+                    path: "/synthetic/cursor-b.jsonl",
+                    records: [record(5, "cursor-synthetic-b")],
+                  },
+                ],
+              },
+            ]);
+          },
+        });
+
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(scanCalls, [["cursor-keep"]]);
+        const source = cursorSource(summary);
+        assert.isDefined(source);
+        assert.strictEqual(source?.fingerprint.volumeId, "synthetic-cursor-volume");
+        assert.strictEqual(source?.status, "partial");
+        assert.strictEqual(source?.scannedFiles, 2);
+        assert.strictEqual(source?.skippedFiles, 0);
+        assert.strictEqual(source?.malformedRecords, 1);
+        assert.include(
+          source?.message ?? "",
+          "1 malformed or inconsistent usage record(s) were skipped",
+        );
+        assert.strictEqual(totalOutputTokens(summary), 12);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-scan-filters",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("cursor-keep")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  enabled: true,
+                  config: {},
+                },
+                [ProviderInstanceId.make("cursor-drop")]: {
+                  driver: ProviderDriverKind.make("cursor"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
   );
 });
