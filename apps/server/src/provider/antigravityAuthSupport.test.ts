@@ -18,6 +18,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  antigravityUsageEnvironment,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
@@ -156,6 +157,59 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+});
+
+describe("Antigravity usage environment", () => {
+  const baseEnv = {
+    HOME: "/home/developer",
+    USERPROFILE: "C:\\Users\\developer",
+    PATH: "/usr/bin",
+    GEMINI_API_KEY: "do-not-use-api-billing",
+    GEMINI_HOME: "/shared-gemini-home",
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+    AGY_ACP_FORCE_FILE_STORAGE: "0",
+    SSH_CONNECTION: "192.0.2.10 51234 192.0.2.20 22",
+    BROWSER: "open-real-browser",
+    CUSTOM_SETTING: "keep-this",
+  };
+
+  it("forces the copied instance token into a private home with file storage", () => {
+    const env = antigravityUsageEnvironment("linux", baseEnv, "/tmp/t3-agy-usage", undefined);
+
+    expect(env.HOME).toBe("/tmp/t3-agy-usage");
+    expect(env.USERPROFILE).toBe("/tmp/t3-agy-usage");
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+    expect(env.AGY_ACP_FORCE_FILE_STORAGE).toBe("1");
+    expect(env.SSH_CONNECTION).toBe("192.0.2.10 51234 192.0.2.20 22");
+    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.GEMINI_HOME).toBeUndefined();
+    expect(env.BROWSER).toBeUndefined();
+    expect(env.CUSTOM_SETTING).toBe("keep-this");
+  });
+
+  it("keeps the host home and sign-in storage when no instance token is copied", () => {
+    const env = antigravityUsageEnvironment("linux", baseEnv, undefined, undefined);
+
+    expect(env.HOME).toBe("/home/developer");
+    expect(env.USERPROFILE).toBe("C:\\Users\\developer");
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    expect(env.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+    expect(env.SSH_CONNECTION).toBe("192.0.2.10 51234 192.0.2.20 22");
+    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.BROWSER).toBeUndefined();
+    expect(env.CUSTOM_SETTING).toBe("keep-this");
+  });
+
+  it("does not inject SSH_CONNECTION when the host environment has none", () => {
+    const hostEnv: NodeJS.ProcessEnv = { ...baseEnv };
+    delete hostEnv.SSH_CONNECTION;
+    const env = antigravityUsageEnvironment("linux", hostEnv, undefined, undefined);
+
+    expect(env.SSH_CONNECTION).toBeUndefined();
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
   });
 });
 

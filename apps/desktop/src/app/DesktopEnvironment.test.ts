@@ -60,6 +60,42 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
+  it("keeps Vela branding scoped to development", () => {
+    assert.deepEqual(
+      DesktopEnvironment.resolveDesktopAppBranding({
+        isDevelopment: true,
+        appVersion: "0.0.22",
+      }),
+      {
+        baseName: "T3 Code",
+        stageLabel: "Dev",
+        displayName: "Vela (Dev)",
+      },
+    );
+    assert.deepEqual(
+      DesktopEnvironment.resolveDesktopAppBranding({
+        isDevelopment: false,
+        appVersion: "0.0.22",
+      }),
+      {
+        baseName: "T3 Code",
+        stageLabel: "Beta",
+        displayName: "T3 Code (Beta)",
+      },
+    );
+    assert.deepEqual(
+      DesktopEnvironment.resolveDesktopAppBranding({
+        isDevelopment: false,
+        appVersion: "0.1.15-nightly.20261223.1",
+      }),
+      {
+        baseName: "T3 Code",
+        stageLabel: "Nightly",
+        displayName: "T3 Code (Nightly)",
+      },
+    );
+  });
+
   it.effect("keeps implicit development state separate from production state", () =>
     Effect.gen(function* () {
       const development = yield* makeEnvironment(

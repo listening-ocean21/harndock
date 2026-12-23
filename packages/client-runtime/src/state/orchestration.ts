@@ -8,6 +8,7 @@ import {
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -43,7 +44,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive on any removal. */
     readonly shellState?: (
       environmentId: EnvironmentId,
-    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
+    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt" | "snapshot">>;
     /** Runs on each turn-range and full-thread diff the server answers. */
     readonly onCheckpointDiffAnswer?: QueryAnswerHandler<
       { readonly ignoreWhitespace?: boolean },
@@ -69,6 +70,46 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 5 * 60_000,
   });
+  const workflowRefreshTrigger = ({
+    environmentId,
+    input,
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly threadId: ThreadId };
+  }) => {
+    if (shellState === undefined) return undefined;
+    const state = shellState(environmentId);
+    return Atom.make((get) => {
+      const { removedAt, snapshot } = get(state);
+      const shell = Option.getOrNull(snapshot);
+      const thread =
+        shell?.threads.find((candidate) => candidate.id === input.threadId) ??
+        shell?.archivedThreads.find((candidate) => candidate.id === input.threadId);
+      const summary = thread?.workflowSummary;
+      const removed = removedAt.get(input.threadId) ?? -1;
+      if (summary === undefined) return `${removed}|none`;
+      return [
+        removed,
+        DateTime.toEpochMillis(summary.latestActivityAt),
+        summary.revision ?? "",
+        summary.workflowCount,
+        summary.activeWorkflowCount,
+        summary.completedWorkflowCount,
+        summary.failedWorkflowCount,
+        summary.stoppedWorkflowCount,
+        summary.agentCount,
+        summary.activeAgentCount,
+        summary.completedAgentCount,
+        summary.failedAgentCount,
+        summary.stoppedAgentCount,
+      ].join("|");
+    }).pipe(
+      Atom.debounce("250 millis"),
+      Atom.withLabel(
+        `environment-data:orchestration:workflow-refresh:${environmentId}:${input.threadId}`,
+      ),
+    );
+  };
   const refreshThreadLookup = ({
     environmentId,
     input,
@@ -237,6 +278,18 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
       staleTimeMs: 0,
       idleTtlMs: 0,
+    }),
+    threadWorkflowRecords: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-workflow-records",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshTrigger: workflowRefreshTrigger,
+      execute: (input: { readonly threadId: ThreadId }) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+          threadId: input.threadId,
+          fields: ["runs", "subagents"],
+        }),
     }),
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",

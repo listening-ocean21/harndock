@@ -172,6 +172,10 @@ import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import {
+  SidebarThreadWorkflows,
+  SidebarWorkflowInlineToggle,
+} from "./SidebarThreadWorkflows";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1074,6 +1078,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const hasWorkflowSummary = !props.preview && thread.workflowSummary !== undefined;
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1696,6 +1701,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null;
       case "environment":
         if (props.environmentLabel === null) return null;
+        if (props.nesting === "provider" || props.nesting === "folder") return null;
         return token.form === "compact" ? (
           compactEnvironment
         ) : (
@@ -1735,6 +1741,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "issues":
         return issueBadge;
       case "agents":
+        if (props.nesting === "provider" || props.nesting === "folder") return null;
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
             {providerIcon}
@@ -1914,16 +1921,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
-    const skipOffscreenClassName = cn(
-      "[content-visibility:auto]",
-      metaLine !== null && multiline
-        ? outline
-          ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
-          : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : outline
-          ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
-    );
+    const skipOffscreenClassName = hasWorkflowSummary
+      ? undefined
+      : cn(
+          "[content-visibility:auto]",
+          metaLine !== null && multiline
+            ? outline
+              ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
+              : "[contain-intrinsic-size:auto_--spacing(13.5)]"
+            : outline
+              ? "[contain-intrinsic-size:auto_--spacing(6)]"
+              : "[contain-intrinsic-size:auto_--spacing(9)]",
+        );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
@@ -2052,6 +2061,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
+            {hasWorkflowSummary && thread.workflowSummary ? (
+              <SidebarWorkflowInlineToggle
+                threadRef={threadRef}
+                summary={thread.workflowSummary}
+              />
+            ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -2201,6 +2216,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        <SidebarThreadWorkflows
+          inlineTrigger
+          threadRef={threadRef}
+          summary={hasWorkflowSummary ? thread.workflowSummary : undefined}
+          onThreadActivate={onThreadActivate}
+        />
       </li>
     );
   }
@@ -2215,7 +2236,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5",
+        !hasWorkflowSummary && "[content-visibility:auto]",
         props.nesting
           ? cn(
               SIDEBAR_NESTING_CLASS_NAMES[props.nesting],
@@ -2224,7 +2246,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : props.dragInGroup && "ps-5",
         sortable?.isDragging && "relative z-20",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        ...(!hasWorkflowSummary ? { containIntrinsicSize: `auto ${cardHeight}` } : {}),
+      }}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
@@ -2281,6 +2306,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
+              {hasWorkflowSummary && thread.workflowSummary ? (
+                <SidebarWorkflowInlineToggle
+                  threadRef={threadRef}
+                  summary={thread.workflowSummary}
+                />
+              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination
@@ -2397,6 +2428,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      <SidebarThreadWorkflows
+        inlineTrigger
+        threadRef={threadRef}
+        summary={hasWorkflowSummary ? thread.workflowSummary : undefined}
+        onThreadActivate={onThreadActivate}
+      />
     </li>
   );
 });

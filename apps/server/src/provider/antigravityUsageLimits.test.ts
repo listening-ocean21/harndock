@@ -65,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly hasCustomBinaryPath?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -89,6 +90,9 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    ...(input.hasCustomBinaryPath !== undefined
+      ? { hasCustomBinaryPath: input.hasCustomBinaryPath }
+      : {}),
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -185,6 +189,66 @@ describe("Antigravity usage limits", () => {
         });
         expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
+    );
+
+    it.effect("probes a custom binaryPath even when no host profile token file exists", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({
+          signedIn: false,
+          hasCustomBinaryPath: true,
+          script: [
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ -z "\${AGY_CLI_FORCE_FILE_TOKEN_STORAGE+x}" ] || exit 7`,
+            `[ -z "\${SSH_CONNECTION+x}" ] || exit 6`,
+            `[ "$HOME" = "${USER_HOME}" ] || exit 5`,
+            `[ ! -e "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 8`,
+            writeLoginLog,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+        expect("cliEmail" in limits).toBe(false);
+        expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "hides the Google sign-in notice when a tokenless custom binary reports signed out",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const usage = yield* probeWith({
+            signedIn: false,
+            hasCustomBinaryPath: true,
+            script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+          });
+          const limits = yield* usage.probe;
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toEqual({ reason: "unsupported" });
+          expect(yield* usage.accountEmail).toBeUndefined();
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "keeps the sign-in notice when a custom binary has a host token but is signed out",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const usage = yield* probeWith({
+            signedIn: true,
+            hasCustomBinaryPath: true,
+            script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+          });
+          const limits = yield* usage.probe;
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toMatchObject({
+            reason: "unsupported",
+            message: expect.stringContaining("Sign in"),
+          });
+        }).pipe(Effect.scoped),
     );
 
     // mise 2026.12 resolves a shim's tool from its data dir under $HOME and exits 1 when it is missing.

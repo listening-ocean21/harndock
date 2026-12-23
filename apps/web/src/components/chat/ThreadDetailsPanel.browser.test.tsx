@@ -1,8 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
+  NodeId,
   ProjectId,
   ThreadId,
   type AuthSessionState,
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => ({
   configLoaded: true,
   configAtom: null as unknown,
   hasServerThread: true,
+  workflowSummary: null as unknown,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
 }));
@@ -86,6 +88,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           runtime: null,
           pullRequests: state.pullRequests,
           issues: state.issues,
+          ...(state.workflowSummary === null ? {} : { workflowSummary: state.workflowSummary }),
         };
   return {
     ...(await importOriginal()),
@@ -192,6 +195,7 @@ import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useWorkflowDetailsStore } from "../../state/workflowDetailsStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
@@ -211,6 +215,7 @@ function setup(input: {
   issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
+  workflowSummary?: unknown;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
@@ -234,6 +239,7 @@ function setup(input: {
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
+  state.workflowSummary = input.workflowSummary ?? null;
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -469,4 +475,86 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+const workflowSummaryFixture = {
+  latestActivityAt: "2026-12-22T00:00:00.000Z",
+  revision: 1,
+  workflowCount: 1,
+  activeWorkflowCount: 1,
+  completedWorkflowCount: 0,
+  failedWorkflowCount: 0,
+  stoppedWorkflowCount: 0,
+  agentCount: 1,
+  activeAgentCount: 1,
+  completedAgentCount: 0,
+  failedAgentCount: 0,
+  stoppedAgentCount: 0,
+};
+
+it("shows the workflow panel when the thread shell has a workflow summary", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    workflowSummary: workflowSummaryFixture,
+  });
+  const threadKey = scopedThreadKey(threadRef);
+  const coordinatorId = NodeId.make("coord:panel-integration");
+  useWorkflowDetailsStore.setState(useWorkflowDetailsStore.getInitialState(), true);
+  useWorkflowDetailsStore.getState().setSelection(threadRef.environmentId, threadRef.threadId, {
+    coordinatorId,
+    agentIndex: 0,
+  });
+
+  await using screen = await render(<Panel fixture={fixture} />);
+  expect(screen.container.querySelector("[data-thread-workflow-panel]")).not.toBeNull();
+  expect(useWorkflowDetailsStore.getState().byThread[threadKey]?.selection?.coordinatorId).toBe(
+    coordinatorId,
+  );
+});
+
+it("clears stale workflow UI state when the loaded shell has no workflow summary", async () => {
+  const threadKey = scopedThreadKey(threadRef);
+  useWorkflowDetailsStore.setState(useWorkflowDetailsStore.getInitialState(), true);
+  useWorkflowDetailsStore.getState().setSelection(threadRef.environmentId, threadRef.threadId, {
+    coordinatorId: NodeId.make("coord:stale-panel"),
+    agentIndex: 2,
+  });
+  using fixture = setup({ workspaceRoot: "/work/repo", folder: "/work/repo" });
+
+  await using screen = await render(<Panel fixture={fixture} />);
+  expect(screen.container.querySelector("[data-thread-workflow-panel]")).toBeNull();
+  await vi.waitFor(() => {
+    expect(useWorkflowDetailsStore.getState().byThread[threadKey]).toBeUndefined();
+  });
+});
+
+it("keeps workflow UI state while loading, then clears it once loaded without a summary", async () => {
+  const threadKey = scopedThreadKey(threadRef);
+  const coordinatorId = NodeId.make("coord:shell-loading");
+  useWorkflowDetailsStore.setState(useWorkflowDetailsStore.getInitialState(), true);
+  useWorkflowDetailsStore.getState().setSelection(threadRef.environmentId, threadRef.threadId, {
+    coordinatorId,
+    agentIndex: 1,
+  });
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    hasServerThread: false,
+  });
+
+  await using screen = await render(<Panel fixture={fixture} />);
+  expect(screen.container.querySelector("[data-thread-workflow-panel]")).toBeNull();
+  await Promise.resolve();
+  expect(useWorkflowDetailsStore.getState().byThread[threadKey]?.selection?.coordinatorId).toBe(
+    coordinatorId,
+  );
+
+  state.hasServerThread = true;
+  state.workflowSummary = null;
+  await screen.rerender(<Panel fixture={fixture} isGitRepo />);
+  expect(screen.container.querySelector("[data-thread-workflow-panel]")).toBeNull();
+  await vi.waitFor(() => {
+    expect(useWorkflowDetailsStore.getState().byThread[threadKey]).toBeUndefined();
+  });
 });

@@ -10,6 +10,7 @@ export type SidebarStageBackdropVariant = "nightly" | "dev";
 export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
+const VECTOR_COMET_VIEW_BOX = "0 0 480 96";
 
 export function resolveSidebarStageBackdropVariant(
   stageLabel: string,
@@ -65,11 +66,11 @@ export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdro
 }
 
 function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />;
+  return variant === "nightly" ? <NightlySkyArt /> : <VectorCometArt />;
 }
 
 export function StageBackdropButtonArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt compact /> : <DevBlueprintArt compact />;
+  return variant === "nightly" ? <NightlySkyArt compact /> : <VectorCometArt compact />;
 }
 
 const NIGHTLY_STARS: ReadonlyArray<{
@@ -215,183 +216,192 @@ function NightlySkyArt({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function DevBlueprintArt({ compact = false }: { compact?: boolean }) {
+const VECTOR_COMET_STARS: ReadonlyArray<{
+  cx: number;
+  cy: number;
+  r: number;
+  opacity: number;
+}> = [
+  { cx: 24, cy: 15, r: 0.55, opacity: 0.42 },
+  { cx: 58, cy: 37, r: 0.4, opacity: 0.3 },
+  { cx: 92, cy: 18, r: 0.5, opacity: 0.36 },
+  { cx: 126, cy: 43, r: 0.4, opacity: 0.28 },
+  { cx: 150, cy: 12, r: 0.55, opacity: 0.42 },
+  { cx: 184, cy: 33, r: 0.4, opacity: 0.38 },
+  { cx: 214, cy: 8, r: 0.5, opacity: 0.5 },
+  { cx: 256, cy: 49, r: 0.45, opacity: 0.36 },
+  { cx: 286, cy: 16, r: 0.5, opacity: 0.46 },
+  { cx: 324, cy: 66, r: 0.4, opacity: 0.32 },
+  { cx: 392, cy: 14, r: 0.55, opacity: 0.5 },
+  { cx: 430, cy: 41, r: 0.65, opacity: 0.46 },
+  { cx: 456, cy: 19, r: 0.45, opacity: 0.42 },
+  { cx: 444, cy: 78, r: 0.4, opacity: 0.26 },
+];
+
+function VectorCometArt({ compact = false }: { compact?: boolean }) {
   const idPrefix = useId().replaceAll(":", "");
-  const paperId = `${idPrefix}-stage-bp-paper`;
-  const glowId = `${idPrefix}-stage-bp-glow`;
-  const celesteGlowId = `${idPrefix}-stage-bp-glow-celeste`;
-  const violetGlowId = `${idPrefix}-stage-bp-glow-violet`;
-  const minorGridId = `${idPrefix}-stage-bp-grid-minor`;
-  const majorGridId = `${idPrefix}-stage-bp-grid-major`;
-  const rulerId = `${idPrefix}-stage-bp-ruler`;
-  const glowsId = `${idPrefix}-stage-bp-glows`;
-  const annotationsId = `${idPrefix}-stage-bp-annotations`;
+  const skyId = `${idPrefix}-stage-comet-sky`;
+  const haloId = `${idPrefix}-stage-comet-halo`;
+  const violetId = `${idPrefix}-stage-comet-violet`;
+  const tailLongId = `${idPrefix}-stage-comet-tail-long`;
+  const tailTopId = `${idPrefix}-stage-comet-tail-top`;
+  const tailBottomId = `${idPrefix}-stage-comet-tail-bottom`;
+  const orbId = `${idPrefix}-stage-comet-orb`;
+  const streakId = `${idPrefix}-stage-comet-streak`;
 
   return (
     <svg
-      data-stage-art="blueprint"
+      data-stage-art="vector-comet"
       className="h-full w-full"
       fill="none"
-      preserveAspectRatio="xMinYMin slice"
-      viewBox={compact ? "64 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      preserveAspectRatio={compact ? "xMidYMid slice" : "xMinYMid slice"}
+      viewBox={compact ? "330 0 64 64" : VECTOR_COMET_VIEW_BOX}
       xmlns="http://www.w3.org/2000/svg"
     >
       <defs>
-        <linearGradient
-          id={paperId}
-          x1="60"
-          y1="0"
-          x2="220"
-          y2="96"
-          gradientUnits="userSpaceOnUse"
-          spreadMethod="reflect"
-        >
-          <stop style={{ stopColor: "var(--stage-art-bottom)" }} />
-          <stop offset="0.5" style={{ stopColor: "var(--stage-art-mid)" }} />
-          <stop offset="1" style={{ stopColor: "var(--stage-art-top)" }} />
+        <linearGradient id={skyId} x1="0" y1="8" x2="480" y2="96" gradientUnits="userSpaceOnUse">
+          <stop style={{ stopColor: "var(--stage-comet-sky-base)" }} />
+          <stop offset="0.54" style={{ stopColor: "var(--stage-comet-sky-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-sky-edge)" }} />
         </linearGradient>
         <radialGradient
-          id={glowId}
+          id={haloId}
           cx="0"
           cy="0"
           r="1"
-          gradientTransform="translate(216 14) rotate(137) scale(120 84)"
+          gradientTransform="translate(362 27) rotate(116) scale(134 86)"
           gradientUnits="userSpaceOnUse"
         >
-          <stop style={{ stopColor: "var(--stage-art-highlight)" }} stopOpacity="0.4" />
-          <stop
-            offset="0.52"
-            style={{ stopColor: "var(--stage-art-secondary)" }}
-            stopOpacity="0.16"
-          />
-          <stop offset="1" style={{ stopColor: "var(--stage-art-bottom)" }} stopOpacity="0" />
+          <stop style={{ stopColor: "var(--stage-comet-halo-highlight)" }} stopOpacity="0.36" />
+          <stop offset="0.42" style={{ stopColor: "var(--stage-comet-halo-secondary)" }} stopOpacity="0.17" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-fade)" }} stopOpacity="0" />
         </radialGradient>
         <radialGradient
-          id={celesteGlowId}
+          id={violetId}
           cx="0"
           cy="0"
           r="1"
-          gradientTransform="translate(474 44) rotate(166) scale(156 92)"
+          gradientTransform="translate(154 84) rotate(-12) scale(190 76)"
           gradientUnits="userSpaceOnUse"
         >
-          <stop style={{ stopColor: "var(--stage-art-celeste-highlight)" }} stopOpacity="0.34" />
-          <stop
-            offset="0.5"
-            style={{ stopColor: "var(--stage-art-celeste-secondary)" }}
-            stopOpacity="0.18"
-          />
-          <stop offset="1" style={{ stopColor: "var(--stage-art-bottom)" }} stopOpacity="0" />
+          <stop style={{ stopColor: "var(--stage-comet-violet-start)" }} stopOpacity="0.25" />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-comet-violet-mid)" }} stopOpacity="0.09" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-fade)" }} stopOpacity="0" />
         </radialGradient>
+        <linearGradient
+          id={tailLongId}
+          x1="156"
+          y1="63"
+          x2="372"
+          y2="24"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-comet-tail-long-start)" }} stopOpacity="0.2" />
+          <stop offset="0.42" style={{ stopColor: "var(--stage-comet-tail-long-mid)" }} stopOpacity="0.58" />
+          <stop offset="0.72" style={{ stopColor: "var(--stage-comet-tail-rose)" }} stopOpacity="0.8" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-gold)" }} stopOpacity="0.94" />
+        </linearGradient>
+        <linearGradient
+          id={tailTopId}
+          x1="204"
+          y1="24"
+          x2="362"
+          y2="22"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-comet-tail-top-start)" }} stopOpacity="0.1" />
+          <stop offset="0.58" style={{ stopColor: "var(--stage-comet-tail-top-mid)" }} stopOpacity="0.62" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-gold)" }} stopOpacity="0.8" />
+        </linearGradient>
+        <linearGradient
+          id={tailBottomId}
+          x1="228"
+          y1="68"
+          x2="372"
+          y2="32"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-comet-tail-bottom-start)" }} stopOpacity="0.18" />
+          <stop offset="0.62" style={{ stopColor: "var(--stage-comet-tail-rose)" }} stopOpacity="0.65" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-bottom-end)" }} stopOpacity="0.8" />
+        </linearGradient>
+        <linearGradient
+          id={streakId}
+          x1="186"
+          y1="67"
+          x2="346"
+          y2="35"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-comet-streak-start)" }} stopOpacity="0.1" />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-comet-streak-mid)" }} stopOpacity="0.7" />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-gold)" }} stopOpacity="0.85" />
+        </linearGradient>
         <radialGradient
-          id={violetGlowId}
+          id={orbId}
           cx="0"
           cy="0"
           r="1"
-          gradientTransform="translate(704 18) rotate(145) scale(132 88)"
+          gradientTransform="translate(358 23) rotate(48) scale(19)"
           gradientUnits="userSpaceOnUse"
         >
-          <stop style={{ stopColor: "var(--stage-art-violet-highlight)" }} stopOpacity="0.3" />
-          <stop
-            offset="0.52"
-            style={{ stopColor: "var(--stage-art-tertiary)" }}
-            stopOpacity="0.14"
-          />
-          <stop offset="1" style={{ stopColor: "var(--stage-art-bottom)" }} stopOpacity="0" />
+          <stop style={{ stopColor: "var(--stage-comet-white)" }} />
+          <stop offset="0.42" style={{ stopColor: "var(--stage-comet-orb-mid)" }} />
+          <stop offset="0.78" style={{ stopColor: "var(--stage-comet-orb-warm)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-comet-orb-end)" }} />
         </radialGradient>
-        <pattern id={minorGridId} width="8" height="8" patternUnits="userSpaceOnUse">
-          <path
-            d="M8 0H0V8"
-            style={{ stroke: "var(--stage-art-grid-line)" }}
-            strokeOpacity="0.14"
-            strokeWidth="0.5"
-          />
-        </pattern>
-        <pattern id={majorGridId} width="32" height="32" patternUnits="userSpaceOnUse">
-          <path
-            d="M32 0H0V32"
-            style={{ stroke: "var(--stage-art-grid-line)" }}
-            strokeOpacity="0.26"
-            strokeWidth="0.6"
-          />
-        </pattern>
-        <pattern id={rulerId} width="32" height="6" patternUnits="userSpaceOnUse">
-          <path
-            d="M4 0V2.5M12 0V2.5M20 0V4M28 0V2.5"
-            style={{ stroke: "var(--stage-art-line)" }}
-            strokeOpacity="0.5"
-            strokeWidth="0.5"
-          />
-        </pattern>
-        <pattern id={glowsId} width="768" height="96" patternUnits="userSpaceOnUse">
-          <rect width="768" height="96" fill={`url(#${glowId})`} />
-          <rect width="768" height="96" fill={`url(#${celesteGlowId})`} />
-          <rect width="768" height="96" fill={`url(#${violetGlowId})`} />
-        </pattern>
-        <pattern id={annotationsId} width="768" height="96" patternUnits="userSpaceOnUse">
-          <g
-            style={{ stroke: "var(--stage-art-line)" }}
-            strokeLinecap="round"
-            strokeOpacity="0.6"
-            strokeWidth="0.7"
-          >
-            <path d="M180 64H264" strokeDasharray="5 4" />
-            <path d="M180 61V67M264 61V67" />
-            <path d="M276 10V44" strokeDasharray="4 4" strokeOpacity="0.5" />
-            <path d="M273 10H279M273 44H279" strokeOpacity="0.5" />
-            <path d="M348 30H428" strokeDasharray="3.5 5" strokeOpacity="0.5" />
-            <path d="M348 27V33M428 27V33" strokeOpacity="0.5" />
-            <path d="M512 48V80" strokeDasharray="5 3" strokeOpacity="0.45" />
-            <path d="M509 48H515M509 80H515" strokeOpacity="0.45" />
-            <path d="M590 70H724" strokeDasharray="7 4" strokeOpacity="0.55" />
-            <path d="M590 67V73M724 67V73" strokeOpacity="0.55" />
-          </g>
-
-          <g
-            style={{ stroke: "var(--stage-art-line)" }}
-            strokeLinecap="round"
-            strokeOpacity="0.55"
-            strokeWidth="0.6"
-          >
-            <g>
-              <path d="M34 60L38 64M38 60L34 64" />
-            </g>
-            <g>
-              <path d="M228 26H234M231 23V29" />
-            </g>
-            <g>
-              <path d="M143 51H149M146 48V54" />
-            </g>
-            <g>
-              <path d="M316 16L322 22M322 16L316 22" />
-            </g>
-            <g>
-              <path d="M468 70H476M472 66V74" />
-            </g>
-            <g>
-              <path d="M558 28L564 34M564 28L558 34" />
-            </g>
-            <g>
-              <path d="M742 44H750M746 40V48" />
-            </g>
-          </g>
-
-          <g style={{ stroke: "var(--stage-art-line)" }} strokeOpacity="0.35" strokeWidth="0.6">
-            <circle cx="196" cy="38" r="13" strokeDasharray="3.5 4" />
-            <path d="M196 33V43M191 38H201" strokeOpacity="0.6" strokeWidth="0.4" />
-            <circle cx="414" cy="64" r="10" strokeDasharray="2.5 3.5" />
-            <path d="M414 60V68M410 64H418" strokeOpacity="0.6" strokeWidth="0.4" />
-            <circle cx="648" cy="32" r="15" strokeDasharray="4 5" />
-            <path d="M648 26V38M642 32H654" strokeOpacity="0.6" strokeWidth="0.4" />
-          </g>
-        </pattern>
       </defs>
 
-      <rect width="100%" height="96" fill={`url(#${paperId})`} />
-      <rect width="100%" height="96" fill={`url(#${glowsId})`} />
-      <rect width="100%" height="96" fill={`url(#${minorGridId})`} />
-      <rect width="100%" height="96" fill={`url(#${majorGridId})`} />
-      <rect width="100%" height="6" fill={`url(#${rulerId})`} />
-      <rect width="100%" height="96" fill={`url(#${annotationsId})`} />
+      <rect width="480" height="96" fill={`url(#${skyId})`} />
+      <rect width="480" height="96" fill={`url(#${violetId})`} />
+      <rect width="480" height="96" fill={`url(#${haloId})`} />
+
+      <g style={{ fill: "var(--stage-comet-star)" }}>
+        {VECTOR_COMET_STARS.map((star) => (
+          <circle
+            key={`${star.cx}-${star.cy}`}
+            cx={star.cx}
+            cy={star.cy}
+            r={star.r}
+            fillOpacity={star.opacity}
+          />
+        ))}
+      </g>
+
+      <path
+        d="M362 17.5C318 27 251 36 156 63C222 59 289 54 349 38C359 35 368 31 374 25L362 17.5Z"
+        fill={`url(#${tailLongId})`}
+      />
+      <path
+        d="M363 19C322 14 270 14 204 24C262 23 316 27 361 30L363 19Z"
+        fill={`url(#${tailTopId})`}
+      />
+      <path
+        d="M368 29C327 42 286 53 228 68C282 61 332 49 378 34L368 29Z"
+        fill={`url(#${tailBottomId})`}
+      />
+      <path
+        d="M346 35C292 45 234 54 186 67"
+        stroke={`url(#${streakId})`}
+        strokeLinecap="round"
+        strokeOpacity="0.52"
+        strokeWidth="0.8"
+      />
+
+      <circle cx="362" cy="27" r="22" style={{ fill: "var(--stage-comet-glow)" }} fillOpacity="0.07" />
+      <circle cx="362" cy="27" r="10.5" fill={`url(#${orbId})`} />
+      <circle cx="359" cy="23.5" r="2.3" style={{ fill: "var(--stage-comet-white)" }} fillOpacity="0.66" />
+
+      <path
+        d="M238 4C240 13 244 17 253 18C244 19 240 23 238 32C236 23 232 19 223 18C232 17 236 13 238 4Z"
+        style={{ fill: "var(--stage-comet-gold)" }}
+        fillOpacity="0.82"
+      />
+      <path
+        d="M442 56C443 61 445 62 450 63C445 64 443 65 442 70C441 65 439 64 434 63C439 62 441 61 442 56Z"
+        style={{ fill: "var(--stage-comet-gold)" }}
+        fillOpacity="0.42"
+      />
     </svg>
   );
 }

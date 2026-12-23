@@ -17,10 +17,11 @@ import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
+import { ThreadDetailsWorkflowPanel } from "./ThreadDetailsWorkflowPanel";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
@@ -43,7 +44,7 @@ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject } from "../../state/entities";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
@@ -58,6 +59,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { useWorkflowDetailsStore } from "../../state/workflowDetailsStore";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -122,6 +124,21 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const activeThreadShell = useQuietThreadShell(activeThreadRef);
+  const hasWorkflowSummary = activeThreadShell?.workflowSummary !== undefined;
+  const workflowSummaryLoaded = activeThreadShell !== null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears cached workflow details when the shell reports the thread has no workflows
+  useEffect(() => {
+    if (props.draftId || !workflowSummaryLoaded || hasWorkflowSummary) return;
+    useWorkflowDetailsStore.getState().clearThread(props.environmentId, props.threadId);
+  }, [
+    hasWorkflowSummary,
+    props.draftId,
+    props.environmentId,
+    props.threadId,
+    workflowSummaryLoaded,
+  ]);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
@@ -180,7 +197,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}`}
+        .join()}:${hasWorkflowSummary ? "workflow" : "no-workflow"}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -360,6 +377,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
+              {!props.draftId && hasWorkflowSummary ? (
+                <ThreadDetailsWorkflowPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}

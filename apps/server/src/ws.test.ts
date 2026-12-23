@@ -4993,6 +4993,10 @@ it.effect(
         startedAt: now,
         completedAt: null,
         updatedAt: now,
+        workflow: {
+          phases: [{ index: 0, title: "Plan" }],
+          agents: [{ index: 0, label: "Plan agent", state: "completed" }],
+        },
       };
       const subagentB: OrchestrationV2Subagent = {
         ...subagentA,
@@ -5184,6 +5188,19 @@ it.effect(
       );
       assert.deepEqual(singleSubagent.providerSessions, []);
 
+      const workflowSlice = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+        fields: ["runs", "subagents"],
+      });
+      assert.deepEqual(workflowSlice.runs, []);
+      assert.deepEqual(
+        workflowSlice.subagents.map((entry) => entry.id),
+        [subagentA.id, subagentB.id],
+      );
+      assert.deepEqual(workflowSlice.subagents[0]?.workflow, subagentA.workflow);
+      assert.deepEqual(workflowSlice.turnItems, []);
+      assert.equal(snapshotWindowCalls, 0);
+
       const expectedFilesTotal = { count: 1, additions: 10, deletions: 2 };
       const checkpointsLight = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
         threadId,
@@ -5202,6 +5219,7 @@ it.effect(
       assert.deepEqual(recordCalls, [
         { fields: ["providerSessions"], filter: undefined },
         { fields: ["subagents"], filter: { subagentIds: [subagentB.id] } },
+        { fields: ["runs", "subagents"], filter: undefined },
         { fields: ["checkpoints", "checkpointScopes"], filter: undefined },
       ]);
 

@@ -608,4 +608,76 @@ describe("compact shell wire codec", () => {
       expect(decodedUpdated.thread.pullRequests).toBeUndefined();
     }
   });
+  it("preserves workflowSummary across compact snapshots, sparse patches, and stream updates", () => {
+    const latestActivityAt = DateTime.makeUnsafe("2026-10-02T12:30:00.000Z");
+    const workflowSummary = {
+      latestActivityAt,
+      revision: 17,
+      workflowCount: 2,
+      activeWorkflowCount: 1,
+      completedWorkflowCount: 1,
+      failedWorkflowCount: 0,
+      stoppedWorkflowCount: 0,
+      agentCount: 5,
+      activeAgentCount: 2,
+      completedAgentCount: 2,
+      failedAgentCount: 0,
+      stoppedAgentCount: 1,
+    };
+    const omitted = makeFullThreadShell("thread:workflow-omitted");
+    const withSummary = makeFullThreadShell("thread:workflow-summary", { workflowSummary });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 19,
+      projects: [makeProjectShell(projectA)],
+      threads: [omitted, withSummary],
+      archivedThreads: [],
+    };
+
+    const plainWire = JSON.parse(JSON.stringify(encodeHttp(snapshot))) as {
+      readonly threads: ReadonlyArray<Record<string, unknown>>;
+    };
+    const compactWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+
+    expect("workflowSummary" in compactWire.threads[0]!).toBe(false);
+    expect(compactWire.threads[1]?.workflowSummary).toMatchObject({
+      latestActivityAt: "2026-10-02T12:30:00.000Z",
+      revision: 17,
+      workflowCount: 2,
+    });
+    expect(
+      (plainWire.threads[1]?.workflowSummary as Record<string, unknown> | undefined)?.latestActivityAt,
+    ).toBe("2026-10-02T12:30:00.000Z");
+
+    const decodedPlain = decodeHttp(plainWire);
+    const decodedCompact = decodeHttp(compactWire);
+    expect(decodedCompact.threads[0]?.workflowSummary).toBeUndefined();
+    expect(decodedCompact.threads[1]?.workflowSummary).toEqual(workflowSummary);
+    expect(decodedCompact).toEqual(decodedPlain);
+    expect(decodedCompact).toEqual(snapshot);
+
+    expect(decodePatch({})).toEqual({});
+    expect(
+      decodePatch({
+        workflowSummary: {
+          ...workflowSummary,
+          latestActivityAt: "2026-10-02T12:30:00.000Z",
+        },
+      }),
+    ).toEqual({ workflowSummary });
+
+    const updated: OrchestrationV2ShellStreamItem = {
+      kind: "thread.updated",
+      sequence: 20,
+      location: "active",
+      thread: withSummary,
+    };
+    expect(
+      decodeStreamItem(
+        JSON.parse(JSON.stringify(encodeStreamItem({ ...updated, compactShell: true }))),
+      ),
+    ).toEqual(updated);
+  });
 });

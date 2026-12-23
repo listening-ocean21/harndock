@@ -108,9 +108,10 @@ export function resolveDesktopAppBranding(input: {
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {
+    // Keep T3 Code as the internal base name; only the development display identity changes.
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: input.isDevelopment ? "Vela (Dev)" : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

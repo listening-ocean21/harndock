@@ -39,6 +39,7 @@ function Card({
   automationRows = 0,
   serverOverflowRows = 0,
   issueListRows = 0,
+  workflowRows = 0,
 }: {
   threadRef: ScopedThreadRef;
   inline: boolean;
@@ -51,6 +52,8 @@ function Card({
   serverOverflowRows?: number;
   /** Rows of 100px that expanded linked issues add, which density ignores. */
   issueListRows?: number;
+  /** Rows of 100px in the scrollable workflow panel, which density ignores. */
+  workflowRows?: number;
 }) {
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
@@ -75,7 +78,10 @@ function Card({
         >
           {(density) => (
             <>
-              <p style={{ height: density === "full" ? rows * 100 : 50 }}>
+              <p
+                data-details-density={density}
+                style={{ height: density === "full" ? rows * 100 : 50 }}
+              >
                 Details for {threadRef.threadId}
               </p>
               <button type="button" aria-roledescription="sortable" aria-pressed="false">
@@ -92,6 +98,9 @@ function Card({
               ) : null}
               {issueListRows > 0 ? (
                 <div data-thread-details-issue-list style={{ height: issueListRows * 100 }} />
+              ) : null}
+              {workflowRows > 0 ? (
+                <section data-thread-workflow-panel style={{ height: workflowRows * 100 }} />
               ) : null}
             </>
           )}
@@ -112,4 +121,18 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("excludes the scrollable workflow panel from density measurement", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card threadRef={threadB} inline={false} fixture={fixture} rows={1} workflowRows={5} />,
+  );
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
+
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector("[data-details-density]")?.getAttribute("data-details-density"),
+    ).toBe("full");
+  });
 });

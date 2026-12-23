@@ -816,6 +816,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --stage-night-glow-highlight: oklch(0.553749 0.176543 271.958);
     --stage-night-glow-secondary: oklch(0.345571 0.117466 273.568);
     --stage-night-sparkle: oklch(0.880867 0.057747 269.011);
+    /* Vector Comet dev artwork is a fixed night-sky illustration. */
+    --stage-comet-sky-base: #080a1c;
+    --stage-comet-sky-mid: #11102d;
+    --stage-comet-sky-edge: #21143e;
+    --stage-comet-halo-highlight: #ffc56f;
+    --stage-comet-halo-secondary: #f47db7;
+    --stage-comet-fade: #0b0a20;
+    --stage-comet-violet-start: #6f63ff;
+    --stage-comet-violet-mid: #7c5ce6;
+    --stage-comet-tail-long-start: #6868ff;
+    --stage-comet-tail-long-mid: #c36cff;
+    --stage-comet-tail-rose: #f277b7;
+    --stage-comet-tail-gold: #ffc36f;
+    --stage-comet-tail-top-start: #716bff;
+    --stage-comet-tail-top-mid: #f57ae6;
+    --stage-comet-tail-bottom-start: #8c5eff;
+    --stage-comet-tail-bottom-end: #ff8d68;
+    --stage-comet-streak-start: #8b82ff;
+    --stage-comet-streak-mid: #f9a4cc;
+    --stage-comet-gold: #ffe49c;
+    --stage-comet-white: #ffffff;
+    --stage-comet-orb-mid: #fff1ad;
+    --stage-comet-orb-warm: #ffb45d;
+    --stage-comet-orb-end: #ff6c66;
+    --stage-comet-star: #fff3e6;
+    --stage-comet-glow: #ffb760;
 
     @variant dark {
       --stage-art-top: oklch(0.581473 0.149124 256.9);

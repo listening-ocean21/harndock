@@ -429,6 +429,31 @@
         color: var(--boot-foreground);
       }
 
+      html[data-app-stage="dev"] #boot-shell {
+        background: #070817;
+        color: #f8f6ff;
+      }
+
+      html[data-app-stage="dev"] #boot-shell::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background:
+          linear-gradient(
+            118deg,
+            transparent 28%,
+            rgba(132, 108, 255, 0.05) 41%,
+            rgba(242, 119, 183, 0.12) 49%,
+            rgba(255, 188, 102, 0.1) 53%,
+            transparent 63%
+          ),
+          radial-gradient(ellipse 48% 54% at 68% 27%, rgba(255, 178, 97, 0.22), transparent 64%),
+          radial-gradient(ellipse 52% 62% at 22% 78%, rgba(126, 102, 255, 0.28), transparent 68%),
+          radial-gradient(ellipse 38% 44% at 54% 58%, rgba(242, 119, 183, 0.16), transparent 70%),
+          linear-gradient(135deg, #070816 0%, #0d0c24 52%, #171033 100%);
+      }
+
       #boot-shell-card {
         position: relative;
         z-index: 1;
@@ -443,6 +468,13 @@
         width: 64px;
         height: 64px;
         object-fit: contain;
+      }
+
+      html[data-app-stage="dev"] #boot-shell-logo {
+        width: 76px;
+        height: 76px;
+        filter: drop-shadow(0 16px 28px rgba(3, 4, 15, 0.56))
+          drop-shadow(0 0 24px rgba(255, 180, 96, 0.16));
       }
 
       #boot-shell-progress {
@@ -731,8 +763,16 @@
     <script>
       // Desktop's preload injects branding before page scripts. Titling before the <title> below
       // parses keeps Electron from reporting the web build's channel to the window first.
-      const desktopDisplayName = window.desktopBridge?.getAppBranding?.()?.displayName;
-      if (desktopDisplayName) document.title = desktopDisplayName;
+      (() => {
+        const branding = window.desktopBridge?.getAppBranding?.();
+        if (branding?.displayName) {
+          document.title = branding.displayName;
+          document.documentElement.dataset.appDisplayName = branding.displayName;
+        }
+        if (branding?.stageLabel) {
+          document.documentElement.dataset.appStage = branding.stageLabel.toLowerCase();
+        }
+      })();
     </script>
     <!-- vite.config.ts stamps the web build's channel into this title. -->
     <title>T3 Code</title>
@@ -756,6 +796,25 @@
               This step can take a while with a lot of chat history. T3 Code opens when it's done.
             </p>
           </div>
+          <script>
+            if (document.documentElement.dataset.appStage === "dev") {
+              const displayName = document.documentElement.dataset.appDisplayName || "Vela (Dev)";
+              const brandName = displayName.replace(/\s*\(Dev\)$/, "");
+              const bootShellLogo = document.getElementById("boot-shell-logo");
+              if (bootShellLogo) {
+                bootShellLogo.src = "/vector-comet-dev.png";
+                bootShellLogo.alt = displayName;
+              }
+              const bootShellCard = document.getElementById("boot-shell-card");
+              if (bootShellCard) {
+                bootShellCard.setAttribute("aria-label", `${displayName} splash screen`);
+              }
+              const bootShellHint = document.getElementById("boot-shell-progress-hint");
+              if (bootShellHint) {
+                bootShellHint.textContent = bootShellHint.textContent.replace("T3 Code", brandName);
+              }
+            }
+          </script>
         </div>
       </div>
     </div>

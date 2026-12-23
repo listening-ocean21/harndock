@@ -102,6 +102,11 @@ const layerDesktopClerk = (
     quit: Effect.sync(() => {
       events.push("quit");
     }),
+    setAsDefaultProtocolClient: (protocol: string, clientPath?: string) =>
+      Effect.sync(() => {
+        events.push(`setAsDefaultProtocolClient:${protocol}:${clientPath ?? ""}`);
+        return true;
+      }),
     on: (name: string, listener: (...args: unknown[]) => void) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -184,6 +189,45 @@ describe("DesktopClerk", () => {
       ]);
       assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
     },
+  );
+
+  it.effect("points development Windows protocol registrations at the dev launcher", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      const launcherPath = "C:\\repo\\apps\\desktop\\.electron-runtime\\dev-protocol-launcher.cmd";
+      storageMock.mockReturnValue(storageAdapter);
+      createClerkBridgeMock.mockImplementation(() => {
+        events.push("createClerkBridge");
+        return { cleanup: vi.fn(), isPrimaryInstance: true };
+      });
+
+      yield* Effect.scoped(
+        Layer.build(
+          layerDesktopClerk(
+            true,
+            events,
+            "win32",
+            undefined,
+            undefined,
+            undefined,
+            "/tmp/t3-clerk-dev",
+          ),
+        ),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_DESKTOP_PROTOCOL_LAUNCHER: launcherPath,
+        }),
+      );
+
+      assert.deepEqual(events, [
+        "setPath:userData:/tmp/app-data/t3code-dev",
+        "requestSingleInstanceLock",
+        "on:second-instance",
+        "on:open-url",
+        "createClerkBridge",
+        `setAsDefaultProtocolClient:t3code-dev:${launcherPath}`,
+      ]);
+    }),
   );
 
   it.effect.each(["before configure", "after configure"] as const)(

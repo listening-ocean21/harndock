@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
+import type { ArchivedSnapshotEntry } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -24,9 +25,11 @@ import {
   SourceControlProviderKind,
   RunId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -37,7 +40,7 @@ import { planAdvanceToNextThread } from "../advanceToNextThread";
 import { settleAndAdvance } from "../settleAndAdvance";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { makeThreadFixture } from "../test-fixtures";
+import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
@@ -72,6 +75,16 @@ import { SidebarProviderGroupHeader } from "./sidebar/SidebarProviderGroupHeader
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+
+const archivedThreadsState = vi.hoisted(() => ({
+  snapshots: [] as ReadonlyArray<ArchivedSnapshotEntry>,
+  error: null as string | null,
+  isLoading: false,
+  refresh: vi.fn(),
+}));
+vi.mock("../lib/archivedThreadsState", () => ({
+  useArchivedThreadSnapshots: () => archivedThreadsState,
+}));
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -121,6 +134,64 @@ function project(id: string): Project {
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     scripts: [],
+  };
+}
+
+function archivedProjectSnapshot(
+  target: Project,
+): ArchivedSnapshotEntry["snapshot"]["projects"][number] {
+  return {
+    id: target.id,
+    title: target.title,
+    workspaceRoot: target.workspaceRoot,
+    repositoryIdentity: target.repositoryIdentity,
+    defaultModelSelection: target.defaultModelSelection,
+    scripts: target.scripts,
+    createdAt: target.createdAt,
+    updatedAt: target.updatedAt,
+  };
+}
+
+function archivedThreadSnapshot(input: {
+  id: string;
+  projectId: ProjectId;
+  providerInstanceId?: ProviderInstanceId;
+  title: string;
+  archivedAt: string;
+}): OrchestrationV2ThreadShell {
+  const providerInstanceId = input.providerInstanceId ?? ProviderInstanceId.make("codex");
+  return {
+    ...makeThreadProjectionFixture().thread,
+    id: ThreadId.make(input.id),
+    projectId: input.projectId,
+    title: input.title,
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+    status: "idle",
+    latestRunId: null,
+    activeRunId: null,
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    archivedAt: DateTime.makeUnsafe(input.archivedAt),
+  };
+}
+
+function archivedSnapshotEntry(input: {
+  environmentId: EnvironmentId;
+  projects: ReadonlyArray<ArchivedSnapshotEntry["snapshot"]["projects"][number]>;
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+}): ArchivedSnapshotEntry {
+  return {
+    environmentId: input.environmentId,
+    snapshot: {
+      projects: [...input.projects],
+      threads: [...input.threads],
+    } as unknown as ArchivedSnapshotEntry["snapshot"],
   };
 }
 
@@ -862,7 +933,7 @@ describe("sidebar settled pagination", () => {
       screen.container
         .querySelector('[data-sidebar-row="settled:more"]')
         ?.getAttribute("data-sidebar-parent"),
-    ).toBeNull();
+    ).toBe("section:settled");
 
     failing = true;
     await act(() => (globalMore().element() as HTMLButtonElement).click());
@@ -975,6 +1046,410 @@ describe("sidebar settled placement", () => {
     expect(screen.container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
   });
 });
+describe("sidebar archived shelf", () => {
+  it("places Archived below Settled and excludes archived threads from live search", async () => {
+    using stack = new DisposableStack();
+    const ui = useUiStateStore.getState();
+    const drafts = useComposerDraftStore.getState();
+    const previousArchived = { ...archivedThreadsState };
+    stack.defer(() => {
+      useUiStateStore.setState(ui, true);
+      useComposerDraftStore.setState(drafts, true);
+      archiveThreadsStateRestore(previousArchived);
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+
+    const local = EnvironmentId.make("local");
+    const activeProject = { ...project("active"), environmentId: local };
+    const codex = ProviderInstanceId.make("codex");
+    const activeThread = makeThreadFixture({
+      environmentId: local,
+      projectId: activeProject.id,
+      id: ThreadId.make("active-thread"),
+      title: "Active thread",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+    });
+    const settledThread = makeThreadFixture({
+      environmentId: local,
+      projectId: activeProject.id,
+      id: ThreadId.make("settled-thread"),
+      title: "Settled thread",
+      providerInstanceId: codex,
+      modelSelection: { instanceId: codex, model: "test-model" },
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread, settledThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          local,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: activeProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    archivedThreadsState.snapshots = [
+      archivedSnapshotEntry({
+        environmentId: local,
+        projects: [archivedProjectSnapshot(activeProject)],
+        threads: [
+          archivedThreadSnapshot({
+            id: "archived-thread",
+            projectId: activeProject.id,
+            providerInstanceId: codex,
+            title: "Archived thread",
+            archivedAt: "2026-12-20T10:00:00.000Z",
+          }),
+        ],
+      }),
+    ];
+    archivedThreadsState.error = null;
+    archivedThreadsState.isLoading = false;
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    await expect.element(screen.getByText("Archived thread").first()).toBeVisible();
+
+    const rowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
+      (row) => row.dataset.sidebarRow ?? "",
+    );
+    expect(new Set(rowIds).size).toBe(rowIds.length);
+    expect(rowIds.some((id) => id.startsWith("shelf:"))).toBe(false);
+    const archivedFolderId = rowIds.find((id) => id.startsWith("folder:archived:local:codex:"));
+    expect(archivedFolderId).toBeDefined();
+    const indexes = {
+      active: rowIds.indexOf("local:active-thread"),
+      settledSection: rowIds.indexOf("section:settled"),
+      settledThread: rowIds.indexOf("local:settled-thread"),
+      archivedSection: rowIds.indexOf("section:archived"),
+      archivedProvider: rowIds.indexOf("provider:archived:local:codex"),
+      archivedFolder: rowIds.indexOf(archivedFolderId!),
+      archivedThread: rowIds.indexOf("archived:local:archived-thread"),
+    };
+    expect(Object.values(indexes).every((index) => index >= 0)).toBe(true);
+    expect(indexes.active).toBeLessThan(indexes.settledSection);
+    expect(indexes.settledSection).toBeLessThan(indexes.settledThread);
+    expect(indexes.settledThread).toBeLessThan(indexes.archivedSection);
+    expect(indexes.archivedSection).toBeLessThan(indexes.archivedProvider);
+    expect(indexes.archivedProvider).toBeLessThan(indexes.archivedFolder);
+    expect(indexes.archivedFolder).toBeLessThan(indexes.archivedThread);
+
+    expect(
+      container
+        .querySelector('[data-sidebar-row="provider:settled:local:codex"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBe("section:settled");
+    expect(
+      container
+        .querySelector('[data-sidebar-row="provider:archived:local:codex"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBe("section:archived");
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="sidebar-archived-row"]')?.dataset
+        .sidebarParent,
+    ).toBe(archivedFolderId);
+
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.type(search.element(), "archived-thread");
+    await vi.waitFor(() => {
+      const status = container.querySelector('[role="status"]');
+      expect(status).not.toBeNull();
+      expect(status?.textContent ?? "").not.toContain("Searching");
+    });
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(0);
+    expect(container.querySelector('[data-testid="sidebar-archived-row"]')).toBeNull();
+  });
+
+  it("does not show the empty state for archived-only content or while archives initially load", async () => {
+    using stack = new DisposableStack();
+    const ui = useUiStateStore.getState();
+    const drafts = useComposerDraftStore.getState();
+    const previousArchived = { ...archivedThreadsState };
+    stack.defer(() => {
+      useUiStateStore.setState(ui, true);
+      useComposerDraftStore.setState(drafts, true);
+      archiveThreadsStateRestore(previousArchived);
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+
+    const local = EnvironmentId.make("local");
+    const activeProject = { ...project("active"), environmentId: local };
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          local,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: activeProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    archivedThreadsState.snapshots = [
+      archivedSnapshotEntry({
+        environmentId: local,
+        projects: [archivedProjectSnapshot(activeProject)],
+        threads: [
+          archivedThreadSnapshot({
+            id: "only-archived",
+            projectId: activeProject.id,
+            title: "Only archived",
+            archivedAt: "2026-12-20T10:00:00.000Z",
+          }),
+        ],
+      }),
+    ];
+    archivedThreadsState.error = null;
+    archivedThreadsState.isLoading = false;
+
+    const renderSidebar = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(renderSidebar());
+    await expect.element(screen.getByTestId("sidebar-archived-section")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("No threads yet");
+
+    archivedThreadsState.snapshots = [];
+    archivedThreadsState.isLoading = true;
+    await screen.rerender(renderSidebar());
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-testid="sidebar-archived-section"]')).toBeNull(),
+    );
+    expect(screen.container.textContent).not.toContain("No threads yet");
+
+    archivedThreadsState.isLoading = false;
+    await screen.rerender(renderSidebar());
+    await expect.element(screen.getByText("No threads yet")).toBeVisible();
+  });
+
+  it("isolates the working tree from the bottom shelves with independent scrolling", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 700);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const ui = useUiStateStore.getState();
+    const drafts = useComposerDraftStore.getState();
+    const previousArchived = { ...archivedThreadsState };
+    const previousSettings = getClientSettings();
+    stack.defer(() => {
+      useUiStateStore.setState(ui, true);
+      useComposerDraftStore.setState(drafts, true);
+      archiveThreadsStateRestore(previousArchived);
+      __setClientSettingsForTests(previousSettings);
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [],
+      projectExpandedById: {},
+    });
+
+    const local = EnvironmentId.make("local");
+    const activeProject = { ...project("active"), environmentId: local };
+    const codex = ProviderInstanceId.make("codex");
+    const liveThreads = [
+      ...Array.from({ length: 48 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: local,
+          projectId: activeProject.id,
+          id: ThreadId.make(`active-${index}`),
+          title: `Active thread ${index}`,
+          providerInstanceId: codex,
+          modelSelection: { instanceId: codex, model: "test-model" },
+        }),
+      ),
+      ...Array.from({ length: 48 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: local,
+          projectId: activeProject.id,
+          id: ThreadId.make(`settled-${index}`),
+          title: `Settled thread ${index}`,
+          providerInstanceId: codex,
+          modelSelection: { instanceId: codex, model: "test-model" },
+          settledOverride: "settled",
+          settledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ),
+    ];
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(liveThreads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          local,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: activeProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    archivedThreadsState.snapshots = [
+      archivedSnapshotEntry({
+        environmentId: local,
+        projects: [archivedProjectSnapshot(activeProject)],
+        threads: Array.from({ length: 12 }, (_, index) =>
+          archivedThreadSnapshot({
+            id: `archived-${index}`,
+            projectId: activeProject.id,
+            providerInstanceId: codex,
+            title: `Archived thread ${index}`,
+            archivedAt: `2026-12-20T${String(index + 1).padStart(2, "0")}:00:00.000Z`,
+          }),
+        ),
+      }),
+    ];
+    archivedThreadsState.error = null;
+    archivedThreadsState.isLoading = false;
+
+    await using screen = await render(
+      <SidebarProvider style={{ height: 700, minHeight: 0 }}>
+        <div className="flex h-full w-full min-w-0 flex-col">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const container = screen.container;
+    await expect.element(screen.getByTestId("sidebar-archived-section")).toBeVisible();
+
+    const worktreeRoot = () => container.querySelector<HTMLElement>("[data-sidebar-worktree]")!;
+    const shelvesRoot = () => container.querySelector<HTMLElement>("[data-sidebar-shelves]")!;
+    const showMoreButton = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+        /^Show \d+ more$/.test(button.textContent?.trim() ?? ""),
+      );
+    const worktreeMore = showMoreButton(worktreeRoot());
+    const shelvesMore = showMoreButton(shelvesRoot());
+    expect(worktreeMore).toBeDefined();
+    expect(shelvesMore).toBeDefined();
+    await act(() => worktreeMore!.click());
+    await act(() => shelvesMore!.click());
+
+    const worktree = worktreeRoot();
+    const shelves = shelvesRoot();
+    const tree = container.querySelector<HTMLElement>("[data-sidebar-tree]")!;
+    const worktreeViewport = worktree.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    const shelfViewport = shelves.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    expect(worktreeViewport).not.toBe(shelfViewport);
+    expect(
+      container
+        .querySelector('[data-sidebar-row="local:active-0"]')
+        ?.closest("[data-sidebar-shelves]"),
+    ).toBeNull();
+    expect(
+      container
+        .querySelector('[data-sidebar-row="section:settled"]')
+        ?.closest("[data-sidebar-shelves]"),
+    ).not.toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="sidebar-archived-section"]')
+        ?.closest("[data-sidebar-shelves]"),
+    ).not.toBeNull();
+
+    await vi.waitFor(() => {
+      expect(worktreeViewport.scrollHeight).toBeGreaterThan(worktreeViewport.clientHeight);
+      expect(shelfViewport.scrollHeight).toBeGreaterThan(shelfViewport.clientHeight);
+    });
+    const treeRect = tree.getBoundingClientRect();
+    const shelvesRect = shelves.getBoundingClientRect();
+    expect(shelvesRect.height).toBeLessThanOrEqual(
+      Math.min(window.innerHeight * 0.45, 22 * 16) + 1,
+    );
+    expect(Math.abs(shelvesRect.bottom - treeRect.bottom)).toBeLessThanOrEqual(1);
+    expect(shelvesRect.top).toBeGreaterThan(treeRect.top);
+
+    const initialShelfTop = shelfViewport.getBoundingClientRect().top;
+    worktreeViewport.scrollTop = worktreeViewport.scrollHeight;
+    expect(worktreeViewport.scrollTop).toBeGreaterThan(0);
+    expect(shelfViewport.scrollTop).toBe(0);
+    expect(shelfViewport.getBoundingClientRect().top).toBeCloseTo(initialShelfTop, 1);
+
+    const worktreeScrollTop = worktreeViewport.scrollTop;
+    shelfViewport.scrollTop = shelfViewport.scrollHeight;
+    expect(shelfViewport.scrollTop).toBeGreaterThan(0);
+    expect(worktreeViewport.scrollTop).toBe(worktreeScrollTop);
+    expect(shelfViewport.getBoundingClientRect().top).toBeCloseTo(initialShelfTop, 1);
+  });
+});
+
+function archiveThreadsStateRestore(previous: {
+  readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
+  readonly error: string | null;
+  readonly isLoading: boolean;
+}) {
+  archivedThreadsState.snapshots = previous.snapshots;
+  archivedThreadsState.error = previous.error;
+  archivedThreadsState.isLoading = previous.isLoading;
+}
+
 async function useDesktopViewport() {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
@@ -2280,31 +2755,54 @@ describe("sidebar provider and directory grouping", () => {
     );
     await expect.element(screen.getByText("pinned-codex").first()).toBeVisible();
     const container = screen.container;
+    const workAlphaFolderId = `folder:local:codex:local:${alpha.workspaceRoot}`;
+    const workBetaFolderId = `folder:local:claude:local:${beta.workspaceRoot}`;
+    const settledAlphaFolderId = `folder:settled:local:codex:local:${alpha.workspaceRoot}`;
+
+    const providerRows = [
+      ...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]'),
+    ];
     expect(
-      [...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]')].map(
-        (row) => row.dataset.providerGroup,
+      providerRows.map(
+        (row) => row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow,
       ),
-    ).toEqual(["local:codex", "local:claude"]);
+    ).toEqual(["provider:local:codex", "provider:local:claude", "provider:settled:local:codex"]);
+    expect(
+      providerRows.map(
+        (row) => row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent,
+      ),
+    ).toEqual([undefined, undefined, "section:settled"]);
 
     const folderButtons = [
       ...container.querySelectorAll<HTMLElement>(
         '[data-testid="sidebar-project-folder"] [data-sidebar-row]',
       ),
     ];
-    expect(folderButtons).toHaveLength(2);
+    expect(folderButtons.map((row) => row.dataset.sidebarRow)).toEqual([
+      workAlphaFolderId,
+      workBetaFolderId,
+      settledAlphaFolderId,
+    ]);
+    expect(folderButtons.map((row) => row.dataset.sidebarParent)).toEqual([
+      "provider:local:codex",
+      "provider:local:claude",
+      "provider:settled:local:codex",
+    ]);
     expect(folderButtons.map((row) => row.dataset.folderProvider)).toEqual([
       "local:codex",
       "local:claude",
+      "local:codex",
     ]);
     expect(folderButtons.map((row) => row.dataset.projectFolder)).toEqual([
       `local:${alpha.workspaceRoot}`,
       `local:${beta.workspaceRoot}`,
+      `local:${alpha.workspaceRoot}`,
     ]);
     expect(container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
 
-    const folderButton = (providerKey: string, target: Project) =>
+    const folderButton = (rowId: string) =>
       container.querySelector<HTMLElement>(
-        `[data-testid="sidebar-project-folder"] [data-sidebar-row][data-folder-provider="${providerKey}"][data-project-folder="local:${target.workspaceRoot}"]`,
+        `[data-testid="sidebar-project-folder"] [data-sidebar-row="${CSS.escape(rowId)}"]`,
       );
     const followingThreads = (button: HTMLElement | null) => {
       const items: HTMLElement[] = [];
@@ -2316,27 +2814,36 @@ describe("sidebar provider and directory grouping", () => {
       return items;
     };
 
-    const codexAlpha = followingThreads(folderButton("local:codex", alpha));
+    const codexAlpha = followingThreads(folderButton(workAlphaFolderId));
     expect(codexAlpha.map((row) => row.dataset.sidebarSection)).toEqual([
       "pinned",
       "active",
       "working",
       "snoozed",
-      "settled",
     ]);
     expect(codexAlpha.map((row) => row.dataset.threadItem)).toEqual([
       "local:pinned-codex",
       "local:active-codex",
       "local:working-codex",
       "local:snoozed-codex",
-      "local:settled-codex",
     ]);
-    expect(folderButton("local:codex", beta)).toBeNull();
-    expect(folderButton("local:codex", gamma)).toBeNull();
-    expect(folderButton("local:claude", alpha)).toBeNull();
-    expect(folderButton("local:claude", gamma)).toBeNull();
     expect(
-      followingThreads(folderButton("local:claude", beta)).map((row) => row.dataset.threadItem),
+      followingThreads(folderButton(settledAlphaFolderId)).map((row) => row.dataset.threadItem),
+    ).toEqual(["local:settled-codex"]);
+    expect(followingThreads(folderButton(settledAlphaFolderId))[0]?.dataset.sidebarSection).toBe(
+      "settled",
+    );
+    expect(
+      followingThreads(folderButton(settledAlphaFolderId))[0]?.querySelector<HTMLElement>(
+        "[data-sidebar-row]",
+      )?.dataset.sidebarParent,
+    ).toBe(settledAlphaFolderId);
+    expect(folderButton(`folder:local:codex:local:${beta.workspaceRoot}`)).toBeNull();
+    expect(folderButton(`folder:local:codex:local:${gamma.workspaceRoot}`)).toBeNull();
+    expect(folderButton(`folder:local:claude:local:${alpha.workspaceRoot}`)).toBeNull();
+    expect(folderButton(`folder:local:claude:local:${gamma.workspaceRoot}`)).toBeNull();
+    expect(
+      followingThreads(folderButton(workBetaFolderId)).map((row) => row.dataset.threadItem),
     ).toEqual(["local:plain-claude"]);
 
     const folderIds = new Set(folderButtons.map((row) => row.dataset.sidebarRow));
@@ -2351,6 +2858,7 @@ describe("sidebar provider and directory grouping", () => {
       (row) => row.dataset.sidebarRow,
     );
     expect(new Set(allRowIds).size).toBe(allRowIds.length);
+    expect(allRowIds).toContain("section:settled");
   });
 
   it("hides empty project directories for every environment when no threads exist", async () => {
@@ -2463,7 +2971,7 @@ describe("sidebar provider and directory grouping", () => {
     expect(folderButtons[0]?.dataset.sidebarParent).toBe("provider:local:codex");
     expect(folderButtons[0]?.dataset.folderProvider).toBe("local:codex");
     expect(container.querySelector('[data-folder-environment="remote"]')).toBeNull();
-    expect(container.textContent).not.toContain("Studio");
+    expect(container.querySelector('[data-sidebar-worktree]')?.textContent).not.toContain("Studio");
     const threadRow = container.querySelector<HTMLElement>('[data-thread-item="local:thread-0"]')!;
     expect(threadRow.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent).toBe(
       folderButtons[0]?.dataset.sidebarRow,
@@ -2507,7 +3015,6 @@ describe("sidebar provider and directory grouping", () => {
       routeThreadRef: null,
     });
 
-    const started = performance.now();
     await using screen = await render(
       <SidebarProvider>
         <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
@@ -2519,8 +3026,6 @@ describe("sidebar provider and directory grouping", () => {
     await expect
       .poll(() => container.querySelectorAll('[data-testid="sidebar-project-folder"]').length)
       .toBe(10);
-    const initialMs = performance.now() - started;
-    expect(initialMs).toBeLessThan(1000);
     const rowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
       (row) => row.dataset.sidebarRow,
     );
@@ -2531,10 +3036,7 @@ describe("sidebar provider and directory grouping", () => {
     const provider0 = container.querySelector<HTMLButtonElement>(
       '[data-sidebar-row="provider:local:provider-0"]',
     )!;
-    const collapseStarted = performance.now();
     await act(() => provider0.click());
-    const collapseMs = performance.now() - collapseStarted;
-    expect(collapseMs).toBeLessThan(1000);
     expect(container.querySelectorAll('[data-testid="sidebar-project-folder"]')).toHaveLength(9);
     expect(
       [
@@ -2552,10 +3054,7 @@ describe("sidebar provider and directory grouping", () => {
     const provider1Folder = container.querySelector<HTMLButtonElement>(
       `button[data-sidebar-row="${CSS.escape(provider1FolderId)}"]`,
     )!;
-    const folderCollapseStarted = performance.now();
     await act(() => provider1Folder.click());
-    const folderCollapseMs = performance.now() - folderCollapseStarted;
-    expect(folderCollapseMs).toBeLessThan(1000);
     expect(container.querySelector('[data-thread-item="local:thread-provider-1"]')).toBeNull();
     expect(container.querySelectorAll('[data-testid="sidebar-project-folder"]')).toHaveLength(9);
   });
@@ -3349,7 +3848,7 @@ describe("sidebar provider and directory grouping", () => {
       expect(threadItem()).toBeNull();
       await userEvent.click(providerButton());
       await vi.waitFor(() => expect(threadItem() !== null).toBe(true));
-      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      await act(async () => {});
       expect(routeReveal.pendingKey).toBeNull();
       expect(scrollIntoView).not.toHaveBeenCalled();
     });

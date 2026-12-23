@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import {
   desktopDir,
   resolveDevProtocolClient,
+  resolveDevProtocolLauncher,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
 import * as DevAppCleanup from "./dev-app-cleanup.ts";
@@ -91,6 +92,10 @@ if (devProtocolClient) {
   childEnv.T3CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
   childEnv.T3CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
 }
+const devProtocolLauncher = resolveDevProtocolLauncher();
+if (devProtocolLauncher) {
+  childEnv.T3CODE_DESKTOP_PROTOCOL_LAUNCHER = devProtocolLauncher;
+}
 
 let shuttingDown = false;
 let restartTimer = null;
@@ -103,7 +108,13 @@ const expectedExits = new WeakSet();
 const watchers = [];
 
 function killChildTreeByPid(pid, signal) {
-  if (hostPlatform === "win32" || typeof pid !== "number") {
+  if (typeof pid !== "number") {
+    return;
+  }
+
+  if (hostPlatform === "win32") {
+    // Windows has no process-group signal; /T has to run while the parent still owns its children.
+    NodeChildProcess.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
     return;
   }
 
@@ -117,15 +128,14 @@ function log(message) {
 // Side-by-side dev windows (each with its own T3CODE_DESKTOP_USER_DATA_DIR) keep each other.
 const keepOtherDevApps = process.env.T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS === "1";
 
-// Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
 function findDevApps() {
-  return hostPlatform === "win32" || keepOtherDevApps
+  return keepOtherDevApps
     ? Promise.resolve([])
     : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
 }
 
 function terminateDevApps() {
-  return hostPlatform === "win32" || keepOtherDevApps
+  return keepOtherDevApps
     ? Promise.resolve()
     : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
 }
@@ -225,12 +235,16 @@ async function stopApp() {
   currentApp = null;
 
   expectedExits.add(app);
-  const exited =
-    app.exitCode !== null || app.signalCode !== null
-      ? Promise.resolve()
-      : new Promise((resolve) => app.once("exit", resolve));
-  app.kill("SIGTERM");
-  killChildTreeByPid(app.pid, "TERM");
+  const alreadyExited = app.exitCode !== null || app.signalCode !== null;
+  const exited = alreadyExited
+    ? Promise.resolve()
+    : new Promise((resolve) => app.once("exit", resolve));
+  if (!alreadyExited && hostPlatform === "win32") {
+    killChildTreeByPid(app.pid, "KILL");
+  } else if (!alreadyExited) {
+    app.kill("SIGTERM");
+    killChildTreeByPid(app.pid, "TERM");
+  }
   const timedOut = await Promise.race([
     exited.then(() => false),
     new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),

@@ -19,28 +19,31 @@ export const SidebarProviderGroupHeader = memo(function SidebarProviderGroupHead
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean | undefined;
+  rowId?: string | undefined;
+  navigationParent?: string | undefined;
   count: number;
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const rowId = sidebarProviderGroupRowId(props.providerKey);
+  const rowId = props.rowId ?? sidebarProviderGroupRowId(props.providerKey);
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const countLabel = props.count > 999 ? "999+" : String(props.count);
   return (
     <li
       data-testid="sidebar-provider-group"
       data-provider-group={props.providerKey}
-      className="relative mt-3 list-none first:mt-0"
+      className="relative mt-2 list-none border-t border-sidebar-border/60 pt-2 first:mt-0 first:border-t-0 first:pt-0"
     >
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
         aria-expanded={!props.collapsed}
         onClick={props.onToggle}
         style={
           accentColor ? ({ "--sidebar-provider-accent": accentColor } as CSSProperties) : undefined
         }
-        className="@container/provider-header group/provider-header relative flex min-h-11 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-xl border border-sidebar-border bg-sidebar-row-hover px-2.5 py-1.5 text-left shadow-sm outline-none transition-colors hover:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:border-[CanvasText]"
+        className="@container/provider-header group/provider-header relative flex min-h-11 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {accentColor ? (
           <span
@@ -49,7 +52,7 @@ export const SidebarProviderGroupHeader = memo(function SidebarProviderGroupHead
           />
         ) : null}
         {props.driverKind ? (
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-sidebar-foreground/10 bg-sidebar-control-surface shadow-xs">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-sidebar-control-surface/80">
             <ProviderInstanceIcon
               driverKind={props.driverKind}
               displayName={props.displayName}
@@ -57,29 +60,29 @@ export const SidebarProviderGroupHeader = memo(function SidebarProviderGroupHead
               acpRegistryAgentId={props.acpRegistryAgentId}
               acpRegistryIconUrl={props.acpRegistryIconUrl}
               showBadge={props.showBadge ?? false}
-              size="default"
+              size="compact"
               indicatorBackground="var(--sidebar-control-surface)"
             />
           </span>
         ) : (
           <span
             aria-hidden
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-sidebar-foreground/10 bg-sidebar-control-surface text-[11px] font-semibold text-sidebar-foreground/80 shadow-xs"
+            className="flex size-5 shrink-0 items-center justify-center rounded-md bg-sidebar-control-surface/80 text-3xs font-semibold text-sidebar-foreground/80"
           >
             {props.displayName.trim().slice(0, 2).toUpperCase()}
           </span>
         )}
-        <span className="min-w-10 flex-1 truncate text-[13px] font-semibold tracking-[0.01em] text-sidebar-foreground">
+        <span className="min-w-10 flex-1 truncate text-xs font-semibold text-sidebar-foreground">
           {props.displayName}
         </span>
         {props.environmentLabel ? (
-          <span className="hidden min-w-0 max-w-14 shrink truncate text-[11px] font-normal text-sidebar-muted-foreground @min-[12.5rem]/provider-header:inline">
+          <span className="hidden min-w-0 max-w-14 shrink truncate text-2xs font-normal text-sidebar-muted-foreground @min-[12.5rem]/provider-header:inline">
             {props.environmentLabel}
           </span>
         ) : null}
         <span
           aria-label={String(props.count)}
-          className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sidebar-control-surface px-1.5 text-[11px] font-medium tabular-nums text-sidebar-muted-foreground"
+          className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sidebar-control-surface px-1.5 text-2xs font-medium tabular-nums text-sidebar-muted-foreground"
         >
           {countLabel}
         </span>

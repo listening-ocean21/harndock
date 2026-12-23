@@ -33,6 +33,12 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
+  workflowSummariesFromSqlRows,
+  workflowSummaryFromProjection,
+  type WorkflowBatchSqlRow,
+  type WorkflowSummarySqlRow,
+} from "./workflowSummary.ts";
+import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
   isShownUserMessageItem,
@@ -2411,7 +2417,9 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const workflowSummary = workflowSummaryFromProjection(projection);
   return {
+    ...(workflowSummary === undefined ? {} : { workflowSummary }),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
@@ -2691,6 +2699,7 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
+  readonly workflowSummary?: OrchestrationV2ThreadShell["workflowSummary"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2791,6 +2800,9 @@ function shellFromState(input: {
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
       ? { runningSubagentCount: input.state.runningSubagentCount }
       : {}),
+    ...(input.state.workflowSummary === undefined
+      ? {}
+      : { workflowSummary: input.state.workflowSummary }),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -12562,6 +12574,104 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE totals.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
       `;
 
+    const selectShellWorkflowRows = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<WorkflowSummarySqlRow>`
+        WITH requested_threads AS MATERIALIZED (
+          SELECT value AS thread_id
+          FROM json_each(${encodeIdList(threadIds)})
+        ),
+        workflow_revisions AS MATERIALIZED (
+          SELECT events.stream_id AS thread_id, MAX(events.sequence) AS workflow_revision
+          FROM requested_threads AS requested
+          CROSS JOIN orchestration_events AS events
+            INDEXED BY orchestration_events_v2_workflow_updated_idx
+            ON events.stream_id = requested.thread_id
+          WHERE events.application_event_version = 2
+            AND events.aggregate_kind = 'thread'
+            AND events.event_type = 'subagent.updated'
+            AND CASE
+              WHEN json_valid(events.payload_json)
+                THEN json_type(events.payload_json, '$.workflow') = 'object'
+              ELSE 0
+            END
+          GROUP BY events.stream_id
+        )
+        SELECT s.thread_id,
+          revisions.workflow_revision,
+          s.status AS coordinator_status,
+          json_extract(s.payload_json, '$.parked') AS parked,
+          s.updated_at,
+          COALESCE((
+            SELECT json_group_array(json_object(
+              'state', json_extract(agent.value, '$.state'),
+              'stopped', json_extract(agent.value, '$.stopped'),
+              'queuedAt', json_extract(agent.value, '$.queuedAt'),
+              'startedAt', json_extract(agent.value, '$.startedAt'),
+              'completedAt', json_extract(agent.value, '$.completedAt')
+            ))
+            FROM json_each(s.payload_json, '$.workflow.agents') AS agent
+          ), '[]') AS agents_json
+        FROM requested_threads AS requested
+        CROSS JOIN orchestration_v2_projection_subagents AS s
+          INDEXED BY orchestration_v2_projection_subagents_thread_idx
+          ON s.thread_id = requested.thread_id
+        LEFT JOIN workflow_revisions AS revisions ON revisions.thread_id = s.thread_id
+        WHERE CASE
+          WHEN json_valid(s.payload_json) THEN
+            json_type(s.payload_json, '$.workflow') = 'object'
+            AND json_type(s.payload_json, '$.workflow.agents') = 'array'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM json_each(s.payload_json, '$.workflow.agents') AS agent
+              WHERE agent.type <> 'object'
+            )
+          ELSE 0
+        END
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.run_id = s.run_id AND run.status = 'rolled_back'
+          )
+      `;
+
+    // Native subagents of providers without a workflow runtime; they group into batch workflows.
+    // Only the grouping columns are read, never a payload.
+    const selectShellBatchWorkflowRows = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<WorkflowBatchSqlRow>`
+        WITH requested_threads AS MATERIALIZED (
+          SELECT value AS thread_id
+          FROM json_each(${encodeIdList(threadIds)})
+        )
+        SELECT s.subagent_id,
+          s.thread_id,
+          s.run_id,
+          s.child_thread_id,
+          s.origin,
+          s.driver,
+          s.status,
+          CASE WHEN json_valid(s.payload_json)
+            THEN json_extract(s.payload_json, '$.parked') ELSE NULL END AS parked,
+          s.started_at,
+          s.completed_at,
+          s.updated_at
+        FROM requested_threads AS requested
+        CROSS JOIN orchestration_v2_projection_subagents AS s
+          INDEXED BY orchestration_v2_projection_subagents_thread_idx
+          ON s.thread_id = requested.thread_id
+        WHERE s.origin = 'provider_native'
+          AND s.run_id IS NOT NULL
+          AND s.child_thread_id IS NOT NULL
+          AND s.driver <> 'claudeAgent'
+          AND CASE
+            WHEN json_valid(s.payload_json)
+              THEN json_type(s.payload_json, '$.workflow') IS NULL
+            ELSE 0
+          END
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.run_id = s.run_id AND run.status = 'rolled_back'
+          )
+      `;
+
     const selectShellProviderThreadRows = (threadIds?: ReadonlyArray<ThreadId>) =>
       threadIds === undefined
         ? sql<PayloadRow & { readonly thread_id: string }>`
@@ -13022,6 +13132,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.fnUntraced(function* (input: {
         readonly row: ShellThreadRow;
         readonly itemCount: number;
+        readonly workflowSummary?: OrchestrationV2ThreadShell["workflowSummary"];
         readonly providerThreadsByThreadId: ReadonlyMap<
           ThreadId,
           ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>
@@ -13185,6 +13296,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,
+          ...(input.workflowSummary === undefined
+            ? {}
+            : { workflowSummary: input.workflowSummary }),
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
@@ -13257,6 +13371,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         forkRows,
         runRows: forkRows.length === 0 ? [] : yield* selectShellForkRuns(forkRows),
         shellItemCountRows: yield* selectShellItemCounts(threadIds),
+        workflowSummaryRows: yield* selectShellWorkflowRows(threadIds),
+        workflowBatchRows: yield* selectShellBatchWorkflowRows(threadIds),
         providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
         pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, activeRunIds),
       };
@@ -13270,12 +13386,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const itemCounts = new Map(
         rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
       );
+      const workflowSummaries = workflowSummariesFromSqlRows(
+        rows.workflowSummaryRows,
+        rows.workflowBatchRows,
+      );
       const background = yield* pendingBackgroundDataByThreadId(rows);
       const shells: Array<OrchestrationV2ThreadShell> = [];
       for (const row of rows.threadRows) {
         const state = yield* shellThreadStateFromRow({
           row,
           itemCount: itemCounts.get(row.thread_id) ?? 0,
+          workflowSummary: workflowSummaries.get(row.thread_id),
           ...background,
         });
         let visibleItemCount = state.itemCount;

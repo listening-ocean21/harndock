@@ -847,8 +847,17 @@ export const make = Effect.gen(function* () {
     });
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only.
+    // Electron's Windows toast activator registers the bare electron.exe as its CLSID server and
+    // Start Menu shortcut; in development that launches the stock Electron app, so dev builds skip
+    // OS notifications (in-app toasts and sounds still work).
+    const allowOsNotifications = !(environment.platform === "win32" && environment.isDevelopment);
+    const allowPermission = (permission: string) =>
+      permission !== "openExternal" && (allowOsNotifications || permission !== "notifications");
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+      callback(allowPermission(permission)),
+    );
+    window.webContents.session.setPermissionCheckHandler((_contents, permission) =>
+      allowPermission(permission),
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
@@ -1225,9 +1234,6 @@ export const make = Effect.gen(function* () {
       },
     );
     loadApplication();
-    if (environment.isDevelopment) {
-      window.webContents.openDevTools({ mode: "detach" });
-    }
 
     window.on("closed", () => {
       closeThreadPopouts();

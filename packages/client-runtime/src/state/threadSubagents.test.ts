@@ -633,3 +633,67 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(overview.earlierCount).toBe(1);
   });
 });
+
+
+describe("provider-native batch workflows", () => {
+  const native = (id: string, overrides: Partial<OrchestrationV2Subagent> = {}) =>
+    subagent({
+      id,
+      origin: "provider_native",
+      driver: ProviderDriverKind.make("codex"),
+      ...overrides,
+    });
+  const members = [
+    native("a", {
+      status: "completed",
+      completedAt: at("2026-06-20T00:00:30.000Z"),
+      updatedAt: at("2026-06-20T00:00:30.000Z"),
+    }),
+    native("b", { startedAt: at("2026-06-20T00:00:00.200Z") }),
+    native("c", { startedAt: at("2026-06-20T00:00:00.400Z") }),
+  ];
+
+  it("shows parallel native subagents as one workflow row without duplicate member rows", () => {
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-1"),
+      projection: { runs: [activeRun], subagents: members },
+      shells: [],
+    });
+
+    const workflowRows = overview.rows.filter((row) => row.workflowGroup !== null);
+    expect(workflowRows).toHaveLength(1);
+    const row = workflowRows[0]!;
+    expect(row.rawSubagent?.id).toBe("batch:run-1");
+    expect(row.childThreadId).toBeNull();
+    expect(row.workflowGroup?.phases.map((phase) => phase.index)).toEqual([0]);
+    // Without a declared title the runtime falls back to its own localized "Phase N".
+    expect(row.workflowGroup?.phases[0]?.title).toBe("Phase 1");
+    expect(row.workflowGroup?.phases[0]?.members.map((member) => member.childThreadId)).toEqual([
+      "thread-child-a",
+      "thread-child-b",
+      "thread-child-c",
+    ]);
+    expect(overview.rows.filter((entry) => entry.workflowGroup === null)).toEqual([]);
+    expect(row.stopTarget).toBeNull();
+  });
+
+  it("leaves Claude agents and lone native subagents as ordinary rows", () => {
+    const claude = members.map((entry) =>
+      ({ ...entry, driver: ProviderDriverKind.make("claudeAgent") }),
+    );
+    const claudeOverview = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-1"),
+      projection: { runs: [activeRun], subagents: claude },
+      shells: [],
+    });
+    expect(claudeOverview.rows.every((row) => row.workflowGroup === null)).toBe(true);
+
+    const lone = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-1"),
+      projection: { runs: [activeRun], subagents: [members[0]!] },
+      shells: [],
+    });
+    expect(lone.rows.every((row) => row.workflowGroup === null)).toBe(true);
+    expect(lone.rows).toHaveLength(1);
+  });
+});

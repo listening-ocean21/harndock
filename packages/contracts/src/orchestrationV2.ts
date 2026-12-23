@@ -2720,6 +2720,22 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+export const OrchestrationV2WorkflowSummary = Schema.Struct({
+  latestActivityAt: Schema.DateTimeUtc,
+  revision: Schema.optional(NonNegativeInt),
+  workflowCount: NonNegativeInt,
+  activeWorkflowCount: NonNegativeInt,
+  completedWorkflowCount: NonNegativeInt,
+  failedWorkflowCount: NonNegativeInt,
+  stoppedWorkflowCount: NonNegativeInt,
+  agentCount: NonNegativeInt,
+  activeAgentCount: NonNegativeInt,
+  completedAgentCount: NonNegativeInt,
+  failedAgentCount: NonNegativeInt,
+  stoppedAgentCount: NonNegativeInt,
+});
+export type OrchestrationV2WorkflowSummary = typeof OrchestrationV2WorkflowSummary.Type;
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2770,6 +2786,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
+  workflowSummary: Schema.optional(OrchestrationV2WorkflowSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2866,6 +2883,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
+  workflowSummary: OrchestrationV2ThreadShell.fields.workflowSummary,
   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
   latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
   hasActionableProposedPlan: Schema.optionalKey(
@@ -3327,6 +3345,14 @@ export const OrchestrationV2LatestVisibleMessageSummaryJson =
 export type OrchestrationV2LatestVisibleMessageSummaryJson =
   typeof OrchestrationV2LatestVisibleMessageSummaryJson.Type;
 
+export const OrchestrationV2WorkflowSummaryJson = OrchestrationV2WorkflowSummary.mapFields(
+  (fields) => ({
+    ...fields,
+    latestActivityAt: Schema.DateTimeUtcFromString,
+  }),
+);
+export type OrchestrationV2WorkflowSummaryJson = typeof OrchestrationV2WorkflowSummaryJson.Type;
+
 export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFields((fields) => ({
   ...fields,
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -3335,6 +3361,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
+  workflowSummary: Schema.optional(OrchestrationV2WorkflowSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   createdAt: Schema.DateTimeUtcFromString,

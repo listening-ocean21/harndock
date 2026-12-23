@@ -762,6 +762,10 @@
       "types": "./src/projectScriptsCopy.ts",
       "import": "./src/projectScriptsCopy.ts"
     },
+    "./subagentBatchWorkflow": {
+      "types": "./src/subagentBatchWorkflow.ts",
+      "import": "./src/subagentBatchWorkflow.ts"
+    },
     "./orchestrationTimingCopy": {
       "types": "./src/orchestrationTimingCopy.ts",
       "import": "./src/orchestrationTimingCopy.ts"

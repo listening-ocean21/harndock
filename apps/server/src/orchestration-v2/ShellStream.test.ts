@@ -1292,6 +1292,89 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
   );
 
   it.effect(
+    "patches workflow summary revisions and falls back to full thread.updated when the summary clears",
+    () =>
+      Effect.gen(function* () {
+        const workflowSummary: NonNullable<OrchestrationV2ThreadShell["workflowSummary"]> = {
+          latestActivityAt: at(1_000),
+          revision: 1,
+          workflowCount: 1,
+          activeWorkflowCount: 1,
+          completedWorkflowCount: 0,
+          failedWorkflowCount: 0,
+          stoppedWorkflowCount: 0,
+          agentCount: 2,
+          activeAgentCount: 1,
+          completedAgentCount: 1,
+          failedAgentCount: 0,
+          stoppedAgentCount: 0,
+        };
+        const base = fullShell("workflow-parent");
+        const withSummary = fullShell("workflow-parent", {
+          workflowSummary,
+          updatedAt: at(1_000),
+        });
+        const revisedSummary = { ...workflowSummary, revision: 2 };
+        const revised = fullShell("workflow-parent", {
+          workflowSummary: revisedSummary,
+          updatedAt: at(1_000),
+        });
+        const cleared = fullShell("workflow-parent", { updatedAt: at(2_000) });
+
+        expect(diffThreadShell(base, withSummary)).toEqual({
+          workflowSummary,
+          updatedAt: at(1_000),
+        });
+        expect(diffThreadShell(withSummary, revised)).toEqual({
+          workflowSummary: revisedSummary,
+        });
+        expect(diffThreadShell(revised, cleared)).toBeNull();
+
+        const emitted = yield* runWithOptions(
+          [
+            {
+              kind: "snapshot",
+              snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [base] },
+            },
+            { kind: "thread.updated", sequence: 2, location: "active", thread: withSummary },
+            { kind: "thread.updated", sequence: 3, location: "active", thread: revised },
+            { kind: "thread.updated", sequence: 4, location: "active", thread: cleared },
+          ],
+          { compactShell: true, compactIds: true, acceptShellDeltas: true },
+        );
+
+        expect(emitted).toEqual([
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [base] },
+            compactShell: true,
+            idTable: true,
+          },
+          {
+            kind: "thread.patched",
+            sequence: 2,
+            location: "active",
+            threadId: base.id,
+            patch: { workflowSummary, updatedAt: at(1_000) },
+          },
+          {
+            kind: "thread.patched",
+            sequence: 3,
+            location: "active",
+            threadId: base.id,
+            patch: { workflowSummary: revisedSummary },
+          },
+          {
+            kind: "thread.updated",
+            sequence: 4,
+            location: "active",
+            thread: cleared,
+            compactShell: true,
+          },
+        ]);
+      }),
+  );
+  it.effect(
     "guardShellChains reload snapshots get compacted and seed sparse thread.patched deltas for waking children",
     () =>
       Effect.gen(function* () {

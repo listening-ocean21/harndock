@@ -600,6 +600,10 @@
       "types": "./src/state/threadWorkflows.ts",
       "default": "./src/state/threadWorkflows.ts"
     },
+    "./state/workflow-details": {
+      "types": "./src/state/workflowDetails.ts",
+      "default": "./src/state/workflowDetails.ts"
+    },
     "./state/composer-dispatch": {
       "types": "./src/state/composerDispatch.ts",
       "default": "./src/state/composerDispatch.ts"

@@ -287,15 +287,16 @@ function miseDirectories(platform: NodeJS.Platform, baseEnv: NodeJS.ProcessEnv) 
 }
 
 /**
- * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
- * at a private copy of the instance's token with file token storage forced.
+ * `agy usage` ignores GEMINI_HOME and reads its sign-in from the OS keyring or `$HOME/.gemini`.
+ * `home` points it at a private copy of an instance token with file storage forced. Leaving `home`
+ * undefined keeps the host home and storage settings so a custom binaryPath can use its own sign-in.
  */
 export function antigravityUsageEnvironment(
   platform: NodeJS.Platform,
   baseEnv: NodeJS.ProcessEnv,
-  home: string,
+  home: string | undefined,
   caBundlePath: string | undefined,
-) {
+): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
@@ -307,13 +308,17 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...miseDirectories(platform, baseEnv),
-    HOME: home,
-    USERPROFILE: home,
-    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    ...(home === undefined
+      ? {}
+      : {
+          ...miseDirectories(platform, baseEnv),
+          HOME: home,
+          USERPROFILE: home,
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+          // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_ACP_FORCE_FILE_STORAGE: "1",
+        }),
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }

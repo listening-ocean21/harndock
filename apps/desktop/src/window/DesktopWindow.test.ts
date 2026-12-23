@@ -18,6 +18,7 @@ vi.mock("electron", async (importOriginal) => ({
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
       setUserAgent: vi.fn(),
     })),
   },
@@ -76,6 +77,7 @@ function makeFakeBrowserWindow() {
     id: 1,
     session: {
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
       setSpellCheckerLanguages: vi.fn(),
@@ -974,6 +976,51 @@ describe("DesktopWindow", () => {
         assert.deepEqual(answers, [false, true]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect.each(["darwin", "win32"] as const)(
+    "only Windows development skips OS notifications (%s)",
+    (platform) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const answerPermission = vi.mocked(
+            fakeWindow.window.webContents.session.setPermissionRequestHandler,
+          ).mock.lastCall?.[0];
+          const checkPermission = vi.mocked(
+            fakeWindow.window.webContents.session.setPermissionCheckHandler,
+          ).mock.lastCall?.[0];
+          if (!answerPermission || !checkPermission) {
+            return yield* Effect.die("permission handlers were not registered");
+          }
+          const requested = vi.fn();
+          answerPermission(fakeWindow.window.webContents, "notifications", requested, {
+            isMainFrame: true,
+            requestingUrl: "t3code-dev://app/",
+          });
+          const checked = (["notifications", "media"] as const).map((permission) =>
+            checkPermission(fakeWindow.window.webContents, permission, "t3code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: "t3code-dev://app/",
+            }),
+          );
+          const expectedNotifications = platform !== "win32";
+          assert.deepEqual(
+            [requested.mock.lastCall?.[0], ...checked],
+            [expectedNotifications, expectedNotifications, true],
+          );
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("delivers capture completion and late errors without taking focus back", () =>

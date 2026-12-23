@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
+import { synthesizeSubagentBatchWorkflows } from "@t3tools/shared/subagentBatchWorkflow";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
@@ -519,6 +520,9 @@ export function partitionProjectionSubagents(
     collectSubagentThreadIds(subagent, kept);
   }
   for (const threadId of kept) rolledBackOnly.delete(threadId);
+  // Providers without a workflow runtime get a batch workflow derived on read; it is never stored,
+  // and its members keep their own rows so the overview nests them under it.
+  eligible.push(...synthesizeSubagentBatchWorkflows(eligible));
   return { eligible, rolledBackOnlyChildThreadIds: rolledBackOnly };
 }
 

@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 
 import { assert, it } from "vite-plus/test";
 
-import { devAppPattern } from "./dev-app-cleanup.ts";
+import { commandLineHasDevRoot, devAppPattern, parseWindowsDevApps } from "./dev-app-cleanup.ts";
 
 it
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Native pgrep is unavailable on Windows.
@@ -61,4 +61,41 @@ it
       }),
     );
   }
+});
+
+const windowsDesktopDir = "D:\\repo\\apps\\desktop";
+
+it.each([
+  ["electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop dist-electron/main.cjs", true],
+  ['"electron.exe" "--t3code-dev-root=D:\\repo\\apps\\desktop" dist-electron/main.cjs', true],
+  ["electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop-2 dist-electron/main.cjs", false],
+  ["electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop-extra", false],
+  ["electron.exe --t3code-dev-root=D:\\repo\\apps\\desktopX dist-electron/main.cjs", false],
+  ["electron.exe dist-electron/main.cjs", false],
+])("windows cleanup matches only the literal root argument: %s", (commandLine, expected) => {
+  assert.equal(commandLineHasDevRoot(commandLine, windowsDesktopDir), expected);
+});
+
+it("windows cleanup parses PowerShell CIM JSON and keeps only this checkout's main processes", () => {
+  const single = {
+    ProcessId: 101,
+    CommandLine: "electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop dist-electron/main.cjs",
+  };
+  assert.deepEqual(parseWindowsDevApps(windowsDesktopDir, JSON.stringify(single)), [101]);
+
+  const multiple = [
+    single,
+    { ProcessId: 102, CommandLine: "electron.exe --type=renderer --user-data-dir=x" },
+    {
+      ProcessId: 103,
+      CommandLine: "electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop-other main.cjs",
+    },
+    {
+      ProcessId: 104,
+      CommandLine: "electron.exe --t3code-dev-root=D:\\repo\\apps\\desktop main.cjs",
+    },
+  ];
+  assert.deepEqual(parseWindowsDevApps(windowsDesktopDir, JSON.stringify(multiple)), [101, 104]);
+  assert.deepEqual(parseWindowsDevApps(windowsDesktopDir, ""), []);
+  assert.deepEqual(parseWindowsDevApps(windowsDesktopDir, "not json"), []);
 });

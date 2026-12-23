@@ -11,7 +11,7 @@ export function formatLiveDuration(elapsedMs: number, resolve: M = mSource): str
 export function formatDuration(durationMs: number, resolve: M = mSource): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return resolve(msg`${{ ms: 0 }}ms`);
   if (durationMs < 1_000) {
-    return resolve(msg`${{ ms: Math.max(1, Math.round(durationMs)) }}ms`);
+    return resolve(msg`${{ ms: durationMs === 0 ? 0 : Math.max(1, Math.round(durationMs)) }}ms`);
   }
   if (durationMs < 10_000) {
     return resolve(msg`${{ seconds: Math.round(durationMs / 100) / 10 }}s`);

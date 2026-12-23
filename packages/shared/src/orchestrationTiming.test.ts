@@ -1,13 +1,28 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveSubagentElapsedMs, formatDuration } from "./orchestrationTiming.ts";
+import { formatDuration as formatDurationCopy } from "./orchestrationTimingCopy.ts";
 
 describe("formatDuration", () => {
   it.each([
+    [0, "0ms"],
+    [1, "1ms"],
     [736_000, "12m 16s"],
     [3_660_000, "1h 1m 0s"],
   ])("formats %i milliseconds as %s", (durationMs, expected) => {
     expect(formatDuration(durationMs)).toBe(expected);
+  });
+});
+
+describe("formatDurationCopy", () => {
+  it.each([
+    [0, "0ms"],
+    [0.4, "1ms"],
+    [1, "1ms"],
+    [-1, "0ms"],
+    [Number.NaN, "0ms"],
+  ])("formats %s milliseconds as %s", (durationMs, expected) => {
+    expect(formatDurationCopy(durationMs)).toBe(expected);
   });
 });
 
