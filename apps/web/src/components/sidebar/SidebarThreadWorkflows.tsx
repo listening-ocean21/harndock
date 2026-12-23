@@ -20,6 +20,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -45,7 +46,6 @@ import {
   type WorkflowSelection,
 } from "../../state/workflowDetailsStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTime } from "../../timestampFormat";
 import { Spinner } from "../ui/spinner";
 import {
   WORKFLOW_AGENT_STATE_DOT_CLASS,
@@ -341,7 +341,7 @@ function SidebarWorkflowTreeContent(props: {
     if (root !== null && !root.contains(document.activeElement)) {
       props.triggerRef.current?.focus();
     }
-  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new runs can unmount the focused row, so focus falls back to the trigger
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new runs can unmount the focused row, so focus falls back to the trigger
   }, [props.focusedInsideRef, props.rootRef, props.triggerRef, runs]);
 
   const openThread = (targetThreadId: ThreadId) => {
@@ -512,7 +512,7 @@ function SidebarWorkflowTree(props: {
       rootRef.current
         ?.closest<HTMLElement>("[data-thread-item]")
         ?.querySelector<HTMLElement>("[data-sidebar-row]") ?? parentRowRef.current;
-  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a summary change re-renders the row this ref must follow
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a summary change re-renders the row this ref must follow
   }, [parentRowRef, rootRef, props.summary]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window pointerdown while the tree is expanded to track outside focus
@@ -536,7 +536,7 @@ function SidebarWorkflowTree(props: {
     props.summary.completedAgentCount,
     props.summary.agentCount,
   );
-  const relative = formatRelativeTime(props.summary.latestActivityAt, nowMs, m)?.label ?? "";
+  const relative = formatRelativeTimeLabel(props.summary.latestActivityAt, m, nowMs);
   const triggerLabelledBy = [
     `${labelId}-title`,
     progressId,

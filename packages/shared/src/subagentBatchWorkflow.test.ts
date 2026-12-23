@@ -210,7 +210,9 @@ describe("synthesizeSubagentBatchWorkflows", () => {
 
   it("is deterministic across calls", () => {
     const input = [subagent("b", { startedMs: T0 + 1 }), subagent("a")];
-    expect(synthesizeSubagentBatchWorkflows(input)).toEqual(synthesizeSubagentBatchWorkflows(input));
+    expect(synthesizeSubagentBatchWorkflows(input)).toEqual(
+      synthesizeSubagentBatchWorkflows(input),
+    );
   });
 });
 
@@ -231,7 +233,10 @@ describe("summarizeSubagentBatchWorkflows", () => {
   });
 
   it("reports the same groups as the full synthesis, per thread", () => {
-    const summary = summarizeSubagentBatchWorkflows([source("a", "running"), source("b", "completed")]);
+    const summary = summarizeSubagentBatchWorkflows([
+      source("a", "running"),
+      source("b", "completed"),
+    ]);
     const entries = summary.get("thread-1");
     expect(entries).toHaveLength(1);
     expect(entries?.[0]?.status).toBe("running");
