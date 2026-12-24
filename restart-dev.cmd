@@ -70,15 +70,61 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "    exit 11" ^
   "  }" ^
   "};" ^
-  "$ErrorActionPreference = 'Continue';" ^
-  "foreach ($procId in $runners) { & taskkill.exe /PID $procId /T /F 2>$null | Out-Null };" ^
-  "Start-Sleep -Milliseconds 300;" ^
-  "foreach ($procId in $electrons) { & taskkill.exe /PID $procId /T /F 2>$null | Out-Null };" ^
-  "Start-Sleep -Milliseconds 300;" ^
   "$ErrorActionPreference = 'Stop';" ^
-  "$targetIds = @($targets | ForEach-Object { [int]$_ });" ^
-  "$survivors = @(Get-CimInstance Win32_Process | Where-Object { $targetIds -contains [int]$_.ProcessId -or ($_.Name -match '^(electron|T3 Code.*)\.exe$' -and $_.CommandLine -and $_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*')) });" ^
-  "if ($survivors.Count -gt 0) { Write-Host '[restart-dev] Could not stop all T3 Code dev processes.'; exit 1 };" ^
+  "$deadline = (Get-Date).AddSeconds(15);" ^
+  "$stopped = $false;" ^
+  "$retiredPids = @{};" ^
+  "while (-not $stopped) {" ^
+  "  if ((Get-Date) -ge $deadline) { break };" ^
+  "  $snapshot = @(Get-CimInstance Win32_Process);" ^
+  "  $pidMap = @{};" ^
+  "  foreach ($p in $snapshot) { $pidMap[[int]$p.ProcessId] = $p };" ^
+  "  $runners = @();" ^
+  "  if ($ownerFile -and (Test-Path -LiteralPath $ownerFile)) {" ^
+  "    $owner = Get-Content -LiteralPath $ownerFile -Raw;" ^
+  "    if ($owner -match 'pid\s+(\d+)') {" ^
+  "      $ownerPid = [int]$Matches[1];" ^
+  "      $proc = $pidMap[$ownerPid];" ^
+  "      if ($proc -and $proc.CommandLine -match 'scripts[/\\]dev-runner\.ts' -and $proc.CommandLine -match 'dev:desktop') { $runners += $ownerPid }" ^
+  "    }" ^
+  "  };" ^
+  "  if ($homeDir) { $runners += @($snapshot | Where-Object { $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -match 'scripts[/\\]dev-runner\.ts\s+dev:desktop' -and $_.CommandLine -like ('*' + $homeDir + '*') } | Select-Object -ExpandProperty ProcessId) };" ^
+  "  $runners = @($runners | Sort-Object -Unique);" ^
+  "  $devElectrons = @($snapshot | Where-Object { $_.Name -match '^(electron|T3 Code.*)\.exe$' -and $_.CommandLine -and ($_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') -or ($_.Name -match '^electron(\.exe)?$' -and $_.CommandLine -like ('*' + $repo + '\node_modules\*'))) } | Select-Object -ExpandProperty ProcessId);" ^
+  "  $killSet = @{};" ^
+  "  foreach ($procId in @($runners + $devElectrons)) { $killSet[[int]$procId] = $true };" ^
+  "  foreach ($p in $snapshot) { $procId = [int]$p.ProcessId; if ($retiredPids.ContainsKey([int]$p.ParentProcessId)) { $killSet[$procId] = $true } };" ^
+  "  foreach ($electronId in $devElectrons) {" ^
+  "    $cursor = [int]$pidMap[[int]$electronId].ParentProcessId;" ^
+  "    while ($cursor -and $pidMap.ContainsKey($cursor)) {" ^
+  "      $ancestor = $pidMap[$cursor];" ^
+  "      if ($ancestor.Name -match '^node(\.exe)?$' -and $ancestor.CommandLine -and $ancestor.CommandLine -match 'scripts[/\\]dev-electron\.mjs') { $killSet[$cursor] = $true };" ^
+  "      $cursor = [int]$ancestor.ParentProcessId;" ^
+  "    }" ^
+  "  };" ^
+  "  $changed = $true;" ^
+  "  while ($changed) {" ^
+  "    $changed = $false;" ^
+  "    foreach ($p in $snapshot) {" ^
+  "      $procId = [int]$p.ProcessId;" ^
+  "      if (-not $killSet.ContainsKey($procId) -and $killSet.ContainsKey([int]$p.ParentProcessId)) { $killSet[$procId] = $true; $changed = $true }" ^
+  "    }" ^
+  "  };" ^
+  "  if ($killSet.Count -eq 0) { $stopped = $true; break };" ^
+  "  foreach ($procId in $killSet.Keys) { if ($protected.ContainsKey([int]$procId)) { Write-Host '[restart-dev] Close this terminal and double-click restart-dev.cmd from Explorer.'; exit 2 } };" ^
+  "  foreach ($procId in $killSet.Keys) { $retiredPids[[int]$procId] = $true };" ^
+  "  $killProcesses = @($killSet.Keys | ForEach-Object { $pidMap[[int]$_] } | Where-Object { $_ });" ^
+  "  $supervisors = @($killProcesses | Where-Object { $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -and $_.CommandLine -match 'scripts[/\\]dev-electron\.mjs' });" ^
+  "  $runnerProcesses = @($killProcesses | Where-Object { $runners -contains [int]$_.ProcessId });" ^
+  "  $electronProcesses = @($killProcesses | Where-Object { $devElectrons -contains [int]$_.ProcessId });" ^
+  "  $workerProcesses = @($killProcesses | Where-Object { $procId = [int]$_.ProcessId; ($runners -notcontains $procId) -and ($devElectrons -notcontains $procId) -and -not ($_.Name -match '^node(\.exe)?$' -and $_.CommandLine -and $_.CommandLine -match 'scripts[/\\]dev-electron\.mjs') });" ^
+  "  foreach ($p in @($supervisors + $workerProcesses + $runnerProcesses + $electronProcesses)) { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue };" ^
+  "  Start-Sleep -Milliseconds 250;" ^
+  "};" ^
+  "if (-not $stopped) {" ^
+  "  Write-Host '[restart-dev] Could not stop all T3 Code dev processes.';" ^
+  "  exit 1" ^
+  "};" ^
   "Write-Host '[restart-dev] Existing development instance stopped.'"
 if errorlevel 11 (
   echo [restart-dev] Fast restart did not complete. Run: restart-dev.cmd --full
