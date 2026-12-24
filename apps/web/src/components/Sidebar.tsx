@@ -266,10 +266,12 @@ import {
   type SidebarOutlineSection,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarDeviceSwitcher, type SidebarDeviceOption } from "./sidebar/SidebarDeviceSwitcher";
 import {
-  SidebarDeviceSwitcher,
-  type SidebarDeviceOption,
-} from "./sidebar/SidebarDeviceSwitcher";
+  SidebarProviderSwitcher,
+  type SidebarProviderOption,
+  type SidebarProviderScope,
+} from "./sidebar/SidebarProviderSwitcher";
 import { SidebarArchivedSection } from "./sidebar/SidebarArchivedSection";
 import { buildSidebarArchivedTree } from "./sidebar/SidebarArchivedSection.logic";
 import { SidebarShelfHeader } from "./sidebar/SidebarShelfHeader";
@@ -419,6 +421,8 @@ const COLLAPSED_PROVIDER_KEYS = "t3code:sidebar:collapsed-providers";
 const COLLAPSED_PROVIDER_KEYS_SCHEMA = Schema.Array(Schema.String);
 const SIDEBAR_DEVICE_SCOPE_KEY = "t3code:sidebar:device-scope";
 const SIDEBAR_DEVICE_SCOPE_SCHEMA = Schema.String;
+const SIDEBAR_PROVIDER_SCOPE_KEY = "t3code:sidebar:provider-scope";
+const SIDEBAR_PROVIDER_SCOPE_SCHEMA = Schema.String;
 const SIDEBAR_SCROLL_CONTENT_CLASS_NAME =
   "flex min-h-full w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden";
 const SIDEBAR_SHELF_CONTENT_CLASS_NAME =
@@ -549,6 +553,7 @@ function useSidebarThreads(input: {
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   readonly boringSidebarEnabled: boolean;
+  readonly forceExpandedProviderInstanceId?: string | null;
   // Project groups to fold active threads into, in order.
   readonly projectGroups: readonly SidebarProjectSnapshot[];
 }) {
@@ -688,7 +693,12 @@ function useSidebarThreads(input: {
         section === null ? provider.providerKey : `${section}:${provider.providerKey}`;
       const providerEntries = providerEntriesByEnvironment.get(provider.environmentId);
       const providerEntry = providerEntries?.get(provider.instanceId);
-      const providerCollapsed = collapsedProviderKeys.includes(collapseKey);
+      const providerCollapsed =
+        input.forceExpandedProviderInstanceId !== null &&
+        input.forceExpandedProviderInstanceId !== undefined &&
+        provider.instanceId === input.forceExpandedProviderInstanceId
+          ? false
+          : collapsedProviderKeys.includes(collapseKey);
       const folders = providerCollapsed
         ? []
         : provider.folders.flatMap((folder) => {
@@ -813,6 +823,8 @@ function useSidebarThreads(input: {
     toggleSettledShelf: () => setSettledShelfExpanded((current) => !current),
     providerGroups,
     settledProviderGroups,
+    workGroupedProviders: workGroupedTree.providers,
+    settledFullProviders: settledFullTree.providers,
     collapsedProviderKeys,
     toggleProviderGroup: (providerKey: string) =>
       setCollapsedProviderKeys((current) =>
@@ -1183,13 +1195,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     "local",
     SIDEBAR_DEVICE_SCOPE_SCHEMA,
   );
+  const [providerScopePreference, setProviderScopePreference] = useLocalStorage(
+    SIDEBAR_PROVIDER_SCOPE_KEY,
+    "all",
+    SIDEBAR_PROVIDER_SCOPE_SCHEMA,
+  );
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const excludedEnvironmentIds = new Set<EnvironmentId>(excludedIds);
-  if (
-    excludedIds.length === 0 &&
-    allEnvironments.length > 1 &&
-    deviceScopePreference !== "all"
-  ) {
+  if (excludedIds.length === 0 && allEnvironments.length > 1 && deviceScopePreference !== "all") {
     const targetEnvironmentId =
       deviceScopePreference === "local"
         ? primaryEnvironmentId
@@ -1692,6 +1705,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSettledShelf,
     providerGroups,
     settledProviderGroups,
+    workGroupedProviders,
+    settledFullProviders,
     collapsedProviderKeys,
     toggleProviderGroup,
     toggleProjectFolder,
@@ -1717,6 +1732,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     departingThreadKey,
     boringSidebarEnabled,
+    forceExpandedProviderInstanceId:
+      providerScopePreference === "all" ? null : providerScopePreference,
     projectGroups: sidebarProjectGroups,
   });
 
@@ -2615,9 +2632,96 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     providerOrder,
     resolve: messages,
   });
-  const hasGroupedTree = providerGroups.length > 0;
-  const hasSettledContent = settledCount > 0;
-  const hasArchivedContent = archivedTree.threadCount > 0;
+  const providerOptionMap = new Map<
+    string,
+    {
+      instanceId: string;
+      displayName: string;
+      driverKind: SidebarProviderOption["driverKind"];
+      accentColor: SidebarProviderOption["accentColor"];
+      acpRegistryAgentId: SidebarProviderOption["acpRegistryAgentId"];
+      acpRegistryIconUrl: SidebarProviderOption["acpRegistryIconUrl"];
+      showBadge: boolean;
+      activeCount: number;
+      hasWorking: boolean;
+    }
+  >();
+  const ensureProviderOption = (
+    environmentId: EnvironmentId,
+    instanceId: string,
+    providerEntry?: SidebarProviderEntry,
+    providerEntries?: ReadonlyMap<string, SidebarProviderEntry>,
+  ) => {
+    const existing = providerOptionMap.get(instanceId);
+    if (existing !== undefined) return existing;
+    const entries = providerEntries ?? providerEntriesByEnvironment.get(environmentId);
+    const entry = providerEntry ?? entries?.get(instanceId);
+    const created = {
+      instanceId,
+      displayName: entry?.displayName.trim() || String(instanceId),
+      driverKind: entry?.driverKind,
+      accentColor: entry?.accentColor,
+      acpRegistryAgentId: entry?.acpRegistryAgentId,
+      acpRegistryIconUrl: entry?.acpRegistryIconUrl,
+      showBadge: entry !== undefined && shouldShowInstanceBadge(entry, entries?.values() ?? []),
+      activeCount: 0,
+      hasWorking: false,
+    };
+    providerOptionMap.set(instanceId, created);
+    return created;
+  };
+  for (const provider of workGroupedProviders) {
+    const option = ensureProviderOption(provider.environmentId, provider.instanceId);
+    option.activeCount += provider.threadCount;
+    if (!option.hasWorking) {
+      const hasWorking =
+        provider.folders.some((folder) => folder.threads.some(isThreadWorking)) ||
+        provider.ungroupedThreads.some(isThreadWorking);
+      if (hasWorking) option.hasWorking = true;
+    }
+  }
+  for (const provider of settledFullProviders) {
+    ensureProviderOption(provider.environmentId, provider.instanceId);
+  }
+  for (const provider of archivedTree.providers) {
+    ensureProviderOption(provider.environmentId, provider.instanceId);
+  }
+  const providerSwitcherOptions: SidebarProviderOption[] = [...providerOptionMap.values()];
+  const selectedProviderScope: SidebarProviderScope =
+    providerSwitcherOptions.length > 1 &&
+    providerScopePreference !== "all" &&
+    providerSwitcherOptions.some((option) => option.instanceId === providerScopePreference)
+      ? providerScopePreference
+      : "all";
+  const visibleProviderGroups =
+    selectedProviderScope === "all"
+      ? providerGroups
+      : providerGroups.filter((provider) => provider.instanceId === selectedProviderScope);
+  const visibleSettledProviderGroups =
+    selectedProviderScope === "all"
+      ? settledProviderGroups
+      : settledProviderGroups.filter((provider) => provider.instanceId === selectedProviderScope);
+  const visibleSettledCount =
+    selectedProviderScope === "all"
+      ? settledCount
+      : settledFullProviders
+          .filter((provider) => provider.instanceId === selectedProviderScope)
+          .reduce((sum, provider) => sum + provider.threadCount, 0);
+  const visibleArchivedTree =
+    selectedProviderScope === "all"
+      ? archivedTree
+      : (() => {
+          const filteredProviders = archivedTree.providers.filter(
+            (provider) => provider.instanceId === selectedProviderScope,
+          );
+          return {
+            providers: filteredProviders,
+            threadCount: filteredProviders.reduce((sum, provider) => sum + provider.threadCount, 0),
+          };
+        })();
+  const hasGroupedTree = visibleProviderGroups.length > 0;
+  const hasSettledContent = visibleSettledCount > 0;
+  const hasArchivedContent = visibleArchivedTree.threadCount > 0;
   const archivedInitialLoading =
     archivedSnapshotsState.isLoading &&
     !hasArchivedContent &&
@@ -3978,9 +4082,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDeviceScopePreference(scope === primaryEnvironmentId ? "local" : scope);
     changeEnvironmentFilter(
       new Set(
-        environments
-          .filter((env) => env.environmentId !== scope)
-          .map((env) => env.environmentId),
+        environments.filter((env) => env.environmentId !== scope).map((env) => env.environmentId),
       ),
     );
   };
@@ -4007,6 +4109,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               devices={deviceSwitcherOptions}
               selectedScope={selectedDeviceScope}
               onSelectScope={handleSelectDeviceScope}
+            />
+            <SidebarProviderSwitcher
+              providers={providerSwitcherOptions}
+              selectedScope={selectedProviderScope}
+              onSelectScope={setProviderScopePreference}
             />
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
@@ -4338,6 +4445,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   const pushProviderGroup = (
                     provider: (typeof providerGroups)[number],
                     section: "work" | "settled",
+                    hideHeader: boolean,
                   ) => {
                     const providerRowId = provider.rowId;
                     const displayName =
@@ -4348,36 +4456,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         provider.providerEntry,
                         provider.providerEntries?.values() ?? [],
                       );
-                    items.push(
-                      <SidebarProviderGroupHeader
-                        key={`provider-group:${provider.rowId}`}
-                        rowId={provider.rowId}
-                        navigationParent={section === "settled" ? "section:settled" : undefined}
-                        providerKey={provider.providerKey}
-                        displayName={displayName}
-                        environmentLabel={
-                          visibleEnvironmentCount > 1
-                            ? (environmentLabelById.get(provider.environmentId) ?? null)
-                            : null
-                        }
-                        driverKind={provider.providerEntry?.driverKind}
-                        accentColor={provider.providerEntry?.accentColor}
-                        acpRegistryAgentId={provider.providerEntry?.acpRegistryAgentId}
-                        acpRegistryIconUrl={provider.providerEntry?.acpRegistryIconUrl}
-                        showBadge={showBadge}
-                        count={provider.threadCount}
-                        collapsed={provider.collapsed}
-                        onToggle={() => toggleProviderGroup(provider.collapseKey)}
-                      />,
-                    );
-                    if (provider.collapsed) return;
+                    if (!hideHeader) {
+                      items.push(
+                        <SidebarProviderGroupHeader
+                          key={`provider-group:${provider.rowId}`}
+                          rowId={provider.rowId}
+                          navigationParent={section === "settled" ? "section:settled" : undefined}
+                          providerKey={provider.providerKey}
+                          displayName={displayName}
+                          environmentLabel={
+                            visibleEnvironmentCount > 1
+                              ? (environmentLabelById.get(provider.environmentId) ?? null)
+                              : null
+                          }
+                          driverKind={provider.providerEntry?.driverKind}
+                          accentColor={provider.providerEntry?.accentColor}
+                          acpRegistryAgentId={provider.providerEntry?.acpRegistryAgentId}
+                          acpRegistryIconUrl={provider.providerEntry?.acpRegistryIconUrl}
+                          showBadge={showBadge}
+                          count={provider.threadCount}
+                          collapsed={provider.collapsed}
+                          onToggle={() => toggleProviderGroup(provider.collapseKey)}
+                        />,
+                      );
+                      if (provider.collapsed) return;
+                    }
+                    const folderParentRowId = hideHeader
+                      ? section === "settled"
+                        ? "section:settled"
+                        : undefined
+                      : providerRowId;
                     for (const folder of provider.folders) {
                       const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                       items.push(
                         <SidebarProjectFolderHeader
                           key={`project-folder:${folder.rowId}`}
                           rowId={folder.rowId}
-                          navigationParent={providerRowId}
+                          navigationParent={folderParentRowId}
                           group={folder.group}
                           providerKey={folder.providerKey}
                           environmentId={folder.environmentId}
@@ -4447,12 +4562,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                     }
                     pushThreads(provider.floatingThreads, {
-                      ownerRowId: providerRowId,
+                      ownerRowId: folderParentRowId ?? providerRowId,
                       includeOutlines: true,
                       inFolder: false,
                     });
                   };
-                  for (const provider of providerGroups) pushProviderGroup(provider, "work");
+                  const hideWorkProviderHeader =
+                    selectedProviderScope !== "all" && visibleProviderGroups.length === 1;
+                  for (const provider of visibleProviderGroups) {
+                    pushProviderGroup(provider, "work", hideWorkProviderHeader);
+                  }
                   items = shelfItems;
                   if (hasSettledContent) {
                     items.push(
@@ -4460,14 +4579,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         key="settled-section"
                         shelf="settled"
                         title={gt`Settled`}
-                        count={settledCount}
+                        count={visibleSettledCount}
                         collapsed={!settledShelfExpanded}
                         onToggle={toggleSettledShelf}
                       />,
                     );
                     if (settledShelfExpanded) {
-                      for (const provider of settledProviderGroups) {
-                        pushProviderGroup(provider, "settled");
+                      const hideSettledProviderHeader =
+                        selectedProviderScope !== "all" &&
+                        visibleSettledProviderGroups.length === 1;
+                      for (const provider of visibleSettledProviderGroups) {
+                        pushProviderGroup(provider, "settled", hideSettledProviderHeader);
                       }
                       if (hiddenSettledCount > 0) {
                         items.push(
@@ -4570,34 +4692,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             data-sidebar-shelves=""
                             className="h-auto max-h-[min(45dvh,22rem)] min-h-0 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
                           >
-                          <div
-                            className={SIDEBAR_SHELF_CONTENT_CLASS_NAME}
-                            data-sidebar="content"
-                            data-slot="sidebar-content"
-                          >
-                            <SidebarGroup role="presentation">
-                              <ul
-                                role="presentation"
-                                className={cn(
-                                  "relative flex flex-col gap-px",
-                                  actionSweep !== null && "**:pointer-events-none",
-                                )}
-                              >
-                                {shelfItems}
-                                <SidebarArchivedSection
-                                  tree={archivedTree}
-                                  error={archivedSnapshotsState.error}
-                                  isLoading={archivedSnapshotsState.isLoading}
-                                  onRefresh={archivedSnapshotsState.refresh}
-                                  collapsedProviderKeys={collapsedProviderKeys}
-                                  onToggleProviderGroup={toggleProviderGroup}
-                                  providerEntriesByEnvironment={providerEntriesByEnvironment}
-                                  environmentLabelById={environmentLabelById}
-                                  onProjectContextMenu={handleProjectFolderContextMenu}
-                                />
-                              </ul>
-                            </SidebarGroup>
-                          </div>
+                            <div
+                              className={SIDEBAR_SHELF_CONTENT_CLASS_NAME}
+                              data-sidebar="content"
+                              data-slot="sidebar-content"
+                            >
+                              <SidebarGroup role="presentation">
+                                <ul
+                                  role="presentation"
+                                  className={cn(
+                                    "relative flex flex-col gap-px",
+                                    actionSweep !== null && "**:pointer-events-none",
+                                  )}
+                                >
+                                  {shelfItems}
+                                  <SidebarArchivedSection
+                                    tree={visibleArchivedTree}
+                                    error={archivedSnapshotsState.error}
+                                    isLoading={archivedSnapshotsState.isLoading}
+                                    onRefresh={archivedSnapshotsState.refresh}
+                                    collapsedProviderKeys={collapsedProviderKeys}
+                                    onToggleProviderGroup={toggleProviderGroup}
+                                    providerEntriesByEnvironment={providerEntriesByEnvironment}
+                                    environmentLabelById={environmentLabelById}
+                                    hideSingleProviderHeader={
+                                      selectedProviderScope !== "all" &&
+                                      visibleArchivedTree.providers.length === 1
+                                    }
+                                    onProjectContextMenu={handleProjectFolderContextMenu}
+                                  />
+                                </ul>
+                              </SidebarGroup>
+                            </div>
                           </ScrollArea>
                         </div>
                       ) : null}

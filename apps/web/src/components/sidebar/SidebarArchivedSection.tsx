@@ -151,6 +151,7 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
     ReadonlyMap<string, SidebarProviderEntry>
   >;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
+  readonly hideSingleProviderHeader?: boolean;
   readonly onProjectContextMenu: (
     target: SidebarProjectFolderTarget,
     position: { x: number; y: number },
@@ -262,7 +263,11 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
             const providerEntries = props.providerEntriesByEnvironment.get(provider.environmentId);
             const providerEntry = providerEntries?.get(provider.instanceId);
             const providerCollapseKey = `archived:${provider.providerKey}`;
-            const providerCollapsed = props.collapsedProviderKeys.includes(providerCollapseKey);
+            const hideHeader =
+              props.hideSingleProviderHeader === true && props.tree.providers.length === 1;
+            const providerCollapsed = hideHeader
+              ? false
+              : props.collapsedProviderKeys.includes(providerCollapseKey);
             const providerName = providerEntry?.displayName.trim() || String(provider.instanceId);
             const environmentLabel =
               props.environmentLabelById.size > 1
@@ -270,20 +275,22 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
                 : null;
             return (
               <Fragment key={providerRowId}>
-                <SidebarProviderGroupHeader
-                  rowId={providerRowId}
-                  navigationParent="section:archived"
-                  providerKey={provider.providerKey}
-                  displayName={providerName}
-                  environmentLabel={environmentLabel}
-                  driverKind={providerEntry?.driverKind}
-                  accentColor={providerEntry?.accentColor}
-                  acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
-                  acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
-                  count={provider.threadCount}
-                  collapsed={providerCollapsed}
-                  onToggle={() => props.onToggleProviderGroup(providerCollapseKey)}
-                />
+                {hideHeader ? null : (
+                  <SidebarProviderGroupHeader
+                    rowId={providerRowId}
+                    navigationParent="section:archived"
+                    providerKey={provider.providerKey}
+                    displayName={providerName}
+                    environmentLabel={environmentLabel}
+                    driverKind={providerEntry?.driverKind}
+                    accentColor={providerEntry?.accentColor}
+                    acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+                    acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
+                    count={provider.threadCount}
+                    collapsed={providerCollapsed}
+                    onToggle={() => props.onToggleProviderGroup(providerCollapseKey)}
+                  />
+                )}
                 {providerCollapsed ? null : (
                   <>
                     {provider.folders.map((folder) => {
@@ -300,7 +307,7 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
                         <Fragment key={folderRowId}>
                           <SidebarProjectFolderHeader
                             rowId={folderRowId}
-                            navigationParent={providerRowId}
+                            navigationParent={hideHeader ? "section:archived" : providerRowId}
                             group={folder.group}
                             providerKey={provider.providerKey}
                             environmentId={folder.environmentId}
@@ -388,7 +395,7 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
                                       key={rowId}
                                       thread={thread}
                                       rowId={rowId}
-                                      parentRowId={providerRowId}
+                                      parentRowId={hideHeader ? "section:archived" : providerRowId}
                                       nesting="provider"
                                       pending={pendingKeys.has(threadKey)}
                                       onActivate={() => openThread(thread)}
