@@ -1,4 +1,4 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { usageBalancePresentation } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useMessages } from "gt-react";
 

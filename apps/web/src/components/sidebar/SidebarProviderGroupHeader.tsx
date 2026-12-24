@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ChevronDownIcon } from "lucide-react";
 import { memo, type CSSProperties } from "react";
 

@@ -13,11 +13,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import {
-  type DatabaseMigrationProgress,
-  type DesktopSnapShotEvent,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+import type { DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
@@ -55,6 +53,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
@@ -912,11 +911,8 @@ export const make = Effect.gen(function* () {
         },
       };
     });
-    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    // Electron's Windows toast activator registers the bare electron.exe as its CLSID server and
-    // Start Menu shortcut; in development that launches the stock Electron app, so dev builds skip
-    // OS notifications (in-app toasts and sounds still work).
+    // External links open through ElectronShell only; Windows dev builds also skip OS
+    // notifications because Electron's toast activator registers the bare electron.exe.
     const allowOsNotifications = !(environment.platform === "win32" && environment.isDevelopment);
     const allowPermission = (permission: string) =>
       permission !== "openExternal" && (allowOsNotifications || permission !== "notifications");
@@ -964,6 +960,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
+      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
       notify: (hint) => {
         if (!window.isDestroyed()) {
           window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);

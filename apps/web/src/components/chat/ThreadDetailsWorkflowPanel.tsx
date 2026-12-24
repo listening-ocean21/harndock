@@ -11,12 +11,9 @@ import {
   workflowSelectionInputFromResolved,
   type WorkflowRunView,
 } from "@t3tools/client-runtime/state/workflow-details";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type OrchestrationV2WorkflowAgent,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowAgent } from "@t3tools/contracts/orchestrationV2";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";

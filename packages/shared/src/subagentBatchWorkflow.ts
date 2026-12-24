@@ -2,12 +2,12 @@
  * Groups one run's provider-native subagents into a batch workflow matching Claude's tree.
  * Derived on read and never stored; the server's SQL summary reads the same minimal fields.
  */
-import {
-  type NodeId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2SubagentWorkflow,
-  type OrchestrationV2WorkflowAgent,
-} from "@t3tools/contracts";
+import type { NodeId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2SubagentWorkflow,
+  OrchestrationV2WorkflowAgent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 export const SUBAGENT_BATCH_ID_PREFIX = "batch:";

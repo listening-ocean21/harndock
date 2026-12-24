@@ -1,12 +1,11 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageBalance,
-  type ServerProviderUsageBalanceFailure,
-  type ServerProviderUsageLimits,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageBalance,
+  ServerProviderUsageBalanceFailure,
+  ServerProviderUsageLimits,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { limitsNotice, usageBalancePresentation } from "@t3tools/shared/usageLimitsCopy";
 import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";

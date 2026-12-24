@@ -1,4 +1,7 @@
-import type { ServerProviderUsageBalance, ServerProviderUsageLimits } from "@t3tools/contracts";
+import type {
+  ServerProviderUsageBalance,
+  ServerProviderUsageLimits,
+} from "@t3tools/contracts/providerUsageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";

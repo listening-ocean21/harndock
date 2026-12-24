@@ -1,11 +1,11 @@
+import type { NodeId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2ThreadProjection,
   OrchestrationV2WorkflowAgent,
   OrchestrationV2WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { promptTitle } from "./subagentRuntime.ts";

@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { foldSearchText } from "@t3tools/shared/path";
 

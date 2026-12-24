@@ -13,13 +13,9 @@ import {
   workflowSummaryEndedAgentCount,
   type WorkflowRunView,
 } from "@t3tools/client-runtime/state/workflow-details";
-import type {
-  EnvironmentId,
-  NodeId,
-  OrchestrationV2WorkflowAgent,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2WorkflowAgent } from "@t3tools/contracts/orchestrationV2";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useNavigate } from "@tanstack/react-router";

@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageBalance,
   ServerProviderUsageBalanceFailure,
   ServerProviderUsageLimits,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ByteSize from "effect/ByteSize";
 import * as DateTime from "effect/DateTime";
