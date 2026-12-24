@@ -6,33 +6,30 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { ArchiveIcon, ChevronDownIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { Fragment, memo, useRef, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
-import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
 import { textDirection } from "../../textDirection";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { RelativeTime } from "../RelativeTime";
-import { sidebarFolderExpansionKeys } from "../Sidebar.logic";
-import {
-  SidebarProjectFolderHeader,
-  type SidebarProjectFolderTarget,
-} from "./SidebarProjectFolderHeader";
-import { SidebarProviderGroupHeader } from "./SidebarProviderGroupHeader";
 import { SidebarShelfHeader } from "./SidebarShelfHeader";
-import type { ArchivedSidebarThread, SidebarArchivedTree } from "./SidebarArchivedSection.logic";
-import { SIDEBAR_NESTING_CLASS_NAMES, type SidebarProviderEntry } from "./SidebarThreadRow";
+import type { ArchivedSidebarThread } from "./SidebarArchivedSection.logic";
+import {
+  SIDEBAR_NESTING_CLASS_NAMES,
+  SidebarProviderStack,
+  type SidebarProviderEntry,
+} from "./SidebarThreadRow";
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
 const ESTIMATED_ARCHIVED_ROW_PX = 40;
+const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const ARCHIVED_ACTION_LABELS = {
   unarchive: msg("Unarchive"),
@@ -86,7 +83,7 @@ function ArchivedThreadRow(props: {
   readonly thread: ArchivedSidebarThread;
   readonly rowId: string;
   readonly parentRowId: string;
-  readonly nesting: "provider" | "folder";
+  readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly pending: boolean;
   readonly onActivate: () => void;
   readonly onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
@@ -101,7 +98,7 @@ function ArchivedThreadRow(props: {
       data-sidebar-row={props.rowId}
       data-sidebar-parent={props.parentRowId}
       data-sidebar-section="archived"
-      data-sidebar-nesting={props.nesting}
+      data-sidebar-nesting="shelf"
       aria-label={thread.title}
       aria-busy={props.pending || undefined}
       aria-disabled={props.pending || undefined}
@@ -119,7 +116,7 @@ function ArchivedThreadRow(props: {
         props.onContextMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
       }}
       className={cn(
-        SIDEBAR_NESTING_CLASS_NAMES[props.nesting],
+        SIDEBAR_NESTING_CLASS_NAMES.shelf,
         "group/sidebar-row relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-md px-2.5 text-left text-sm text-sidebar-foreground/80 outline-none select-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.pending && "cursor-wait opacity-60",
       )}
@@ -133,6 +130,12 @@ function ArchivedThreadRow(props: {
       <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
         {thread.title}
       </span>
+      <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
+        <SidebarProviderStack
+          thread={thread}
+          providerEntryByInstanceId={props.providerEntryByInstanceId}
+        />
+      </span>
       <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
         <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
       </span>
@@ -141,33 +144,22 @@ function ArchivedThreadRow(props: {
 }
 
 export const SidebarArchivedSection = memo(function SidebarArchivedSection(props: {
-  readonly tree: SidebarArchivedTree;
+  readonly threads: readonly ArchivedSidebarThread[];
   readonly error: string | null;
   readonly isLoading: boolean;
   readonly onRefresh: () => void;
-  readonly collapsedProviderKeys: readonly string[];
-  readonly onToggleProviderGroup: (key: string) => void;
   readonly providerEntriesByEnvironment: ReadonlyMap<
     string,
     ReadonlyMap<string, SidebarProviderEntry>
   >;
-  readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
-  readonly hideSingleProviderHeader?: boolean;
-  readonly onProjectContextMenu: (
-    target: SidebarProjectFolderTarget,
-    position: { x: number; y: number },
-    source: ContextMenuSource,
-  ) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
-  const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
-  const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [expanded, setExpanded] = useState(true);
-  const hasContent = props.tree.threadCount > 0;
+  const hasContent = props.threads.length > 0;
   const showSection = hasContent || props.error !== null;
 
   const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
@@ -253,170 +245,51 @@ export const SidebarArchivedSection = memo(function SidebarArchivedSection(props
       <SidebarShelfHeader
         shelf="archived"
         title={gt`Archived`}
-        count={props.tree.threadCount}
+        count={props.threads.length}
         collapsed={!expanded}
         onToggle={() => setExpanded((current) => !current)}
       />
       {expanded ? (
         <>
-          {props.tree.providers.map((provider) => {
-            const providerRowId = `provider:archived:${provider.providerKey}`;
-            const providerEntries = props.providerEntriesByEnvironment.get(provider.environmentId);
-            const providerEntry = providerEntries?.get(provider.instanceId);
-            const providerCollapseKey = `archived:${provider.providerKey}`;
-            const hideHeader =
-              props.hideSingleProviderHeader === true && props.tree.providers.length === 1;
-            const providerCollapsed = hideHeader
-              ? false
-              : props.collapsedProviderKeys.includes(providerCollapseKey);
-            const providerName = providerEntry?.displayName.trim() || String(provider.instanceId);
-            const environmentLabel =
-              props.environmentLabelById.size > 1
-                ? (props.environmentLabelById.get(provider.environmentId) ?? null)
-                : null;
-            return (
-              <Fragment key={providerRowId}>
-                {hideHeader ? null : (
-                  <SidebarProviderGroupHeader
-                    rowId={providerRowId}
-                    navigationParent="section:archived"
-                    providerKey={provider.providerKey}
-                    displayName={providerName}
-                    environmentLabel={environmentLabel}
-                    driverKind={providerEntry?.driverKind}
-                    accentColor={providerEntry?.accentColor}
-                    acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
-                    acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
-                    count={provider.threadCount}
-                    collapsed={providerCollapsed}
-                    onToggle={() => props.onToggleProviderGroup(providerCollapseKey)}
-                  />
-                )}
-                {providerCollapsed ? null : (
-                  <>
-                    {provider.folders.map((folder) => {
-                      const folderKey = `${provider.providerKey}:${folder.group.projectKey}`;
-                      const folderRowId = `folder:archived:${folderKey}`;
-                      const expansionKeys = sidebarFolderExpansionKeys(folder.group).map(
-                        (key) => `archived:${key}`,
-                      );
-                      const folderCollapsed = !resolveProjectExpanded(
-                        projectExpandedById,
-                        expansionKeys,
+          {Array.from(
+            { length: Math.ceil(props.threads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+            (_, chunkIndex) => {
+              const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+              const chunk = props.threads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+              return (
+                <ArchivedThreadChunk
+                  key={`archived:chunk:${chunkIndex}`}
+                  rowCount={chunk.length}
+                  initiallyMounted={chunkIndex === 0}
+                  renderRows={() =>
+                    chunk.map((thread) => {
+                      const rowId = `archived:${thread.environmentId}:${thread.id}`;
+                      const threadKey = scopedThreadKey(
+                        scopeThreadRef(thread.environmentId, thread.id),
                       );
                       return (
-                        <Fragment key={folderRowId}>
-                          <SidebarProjectFolderHeader
-                            rowId={folderRowId}
-                            navigationParent={hideHeader ? "section:archived" : providerRowId}
-                            group={folder.group}
-                            providerKey={provider.providerKey}
-                            environmentId={folder.environmentId}
-                            projectId={folder.projectId}
-                            environmentLabel={environmentLabel}
-                            canNewThread={false}
-                            collapsed={folderCollapsed}
-                            hiddenThreads={folderCollapsed ? folder.threads : []}
-                            onDragProject={undefined}
-                            draggedProject={undefined}
-                            onDropProject={() => {}}
-                            onToggle={() => setProjectExpanded(expansionKeys, folderCollapsed)}
-                            onNewThread={() => {}}
-                            onContextMenu={props.onProjectContextMenu}
-                          />
-                          {folderCollapsed
-                            ? null
-                            : Array.from(
-                                {
-                                  length: Math.ceil(
-                                    folder.threads.length / ARCHIVED_ROW_CHUNK_SIZE,
-                                  ),
-                                },
-                                (_, chunkIndex) => {
-                                  const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                                  const chunk = folder.threads.slice(
-                                    start,
-                                    start + ARCHIVED_ROW_CHUNK_SIZE,
-                                  );
-                                  return (
-                                    <ArchivedThreadChunk
-                                      key={`${folderRowId}:chunk:${chunkIndex}`}
-                                      rowCount={chunk.length}
-                                      initiallyMounted={chunkIndex === 0}
-                                      renderRows={() =>
-                                        chunk.map((thread) => {
-                                          const rowId = `archived:${thread.environmentId}:${thread.id}`;
-                                          const threadKey = scopedThreadKey(
-                                            scopeThreadRef(thread.environmentId, thread.id),
-                                          );
-                                          return (
-                                            <ArchivedThreadRow
-                                              key={rowId}
-                                              thread={thread}
-                                              rowId={rowId}
-                                              parentRowId={folderRowId}
-                                              nesting="folder"
-                                              pending={pendingKeys.has(threadKey)}
-                                              onActivate={() => openThread(thread)}
-                                              onContextMenu={(position, source) =>
-                                                void handleContextMenu(thread, position, source)
-                                              }
-                                            />
-                                          );
-                                        })
-                                      }
-                                    />
-                                  );
-                                },
-                              )}
-                        </Fragment>
+                        <ArchivedThreadRow
+                          key={rowId}
+                          thread={thread}
+                          rowId={rowId}
+                          parentRowId="section:archived"
+                          providerEntryByInstanceId={
+                            props.providerEntriesByEnvironment.get(thread.environmentId) ??
+                            EMPTY_PROVIDER_ENTRIES
+                          }
+                          pending={pendingKeys.has(threadKey)}
+                          onActivate={() => openThread(thread)}
+                          onContextMenu={(position, source) =>
+                            void handleContextMenu(thread, position, source)
+                          }
+                        />
                       );
-                    })}
-                    {(() => {
-                      const ungrouped = provider.ungroupedThreads;
-                      if (ungrouped.length === 0) return null;
-                      return Array.from(
-                        { length: Math.ceil(ungrouped.length / ARCHIVED_ROW_CHUNK_SIZE) },
-                        (_, chunkIndex) => {
-                          const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                          const chunk = ungrouped.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-                          return (
-                            <ArchivedThreadChunk
-                              key={`${providerRowId}:ungrouped:${chunkIndex}`}
-                              rowCount={chunk.length}
-                              initiallyMounted={chunkIndex === 0}
-                              renderRows={() =>
-                                chunk.map((thread) => {
-                                  const rowId = `archived:${thread.environmentId}:${thread.id}`;
-                                  const threadKey = scopedThreadKey(
-                                    scopeThreadRef(thread.environmentId, thread.id),
-                                  );
-                                  return (
-                                    <ArchivedThreadRow
-                                      key={rowId}
-                                      thread={thread}
-                                      rowId={rowId}
-                                      parentRowId={hideHeader ? "section:archived" : providerRowId}
-                                      nesting="provider"
-                                      pending={pendingKeys.has(threadKey)}
-                                      onActivate={() => openThread(thread)}
-                                      onContextMenu={(position, source) =>
-                                        void handleContextMenu(thread, position, source)
-                                      }
-                                    />
-                                  );
-                                })
-                              }
-                            />
-                          );
-                        },
-                      );
-                    })()}
-                  </>
-                )}
-              </Fragment>
-            );
-          })}
+                    })
+                  }
+                />
+              );
+            },
+          )}
           {props.error !== null ? (
             <li className="list-none">
               <button

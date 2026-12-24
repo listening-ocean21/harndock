@@ -152,28 +152,13 @@ describe("buildSidebarArchivedTree", () => {
       groupingSettings,
       primaryEnvironmentId: local,
       environmentLabelById: new Map([[local, "Local"]]),
-      providerOrder: [`${local}:${codex}`],
       resolve: mSource,
     });
 
-    expect(tree.threadCount).toBe(1);
-    expect(tree.providers).toHaveLength(1);
-    expect(tree.providers[0]!.ungroupedThreads).toEqual([]);
-    expect(tree.providers[0]!.folders).toHaveLength(1);
-    expect(tree.providers[0]!.folders[0]!.group.projectKey).toBe(selectedGroup.projectKey);
-    expect(tree.providers[0]!.folders[0]!.threads.map((thread) => thread.id)).toEqual([
-      ThreadId.make("in-scope"),
-    ]);
-    expect(
-      tree.providers[0]!.folders[0]!.group.memberProjectRefs.map(
-        (ref) => `${ref.environmentId}:${ref.projectId}`,
-      ),
-    ).toEqual(
-      expect.arrayContaining([`${local}:${liveAlpha.id}`, `${local}:${archivedSiblingId}`]),
-    );
+    expect(tree.threads.map((thread) => thread.id)).toEqual([ThreadId.make("in-scope")]);
   });
 
-  it("isolates the same provider across environments and excludes filtered environments", () => {
+  it("sorts archived threads by archive time across environments and excludes filtered environments", () => {
     const remote = EnvironmentId.make("remote");
     const localProjectId = ProjectId.make("local-project");
     const remoteProjectId = ProjectId.make("remote-project");
@@ -193,7 +178,6 @@ describe("buildSidebarArchivedTree", () => {
       entry(local, localProjectId, "local-thread", "2026-12-20T10:00:00.000Z"),
       entry(remote, remoteProjectId, "remote-thread", "2026-12-20T11:00:00.000Z"),
     ];
-    const providerOrder = [`${local}:${codex}`, `${remote}:${codex}`];
     const environmentLabelById = new Map([
       [local, "Local"],
       [remote, "Remote"],
@@ -208,12 +192,12 @@ describe("buildSidebarArchivedTree", () => {
       groupingSettings,
       primaryEnvironmentId: local,
       environmentLabelById,
-      providerOrder,
       resolve: mSource,
     });
-    expect(tree.threadCount).toBe(2);
-    expect(tree.providers.map((provider) => provider.providerKey)).toEqual(providerOrder);
-    expect(tree.providers.map((provider) => provider.threadCount)).toEqual([1, 1]);
+    expect(tree.threads.map((thread) => thread.id)).toEqual([
+      ThreadId.make("remote-thread"),
+      ThreadId.make("local-thread"),
+    ]);
 
     const filtered = buildSidebarArchivedTree({
       snapshots,
@@ -224,12 +208,8 @@ describe("buildSidebarArchivedTree", () => {
       groupingSettings,
       primaryEnvironmentId: local,
       environmentLabelById,
-      providerOrder,
       resolve: mSource,
     });
-    expect(filtered.threadCount).toBe(1);
-    expect(filtered.providers.map((provider) => provider.providerKey)).toEqual([
-      `${local}:${codex}`,
-    ]);
+    expect(filtered.threads.map((thread) => thread.id)).toEqual([ThreadId.make("local-thread")]);
   });
 });

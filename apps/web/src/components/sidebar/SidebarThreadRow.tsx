@@ -269,6 +269,7 @@ const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 export const SIDEBAR_NESTING_CLASS_NAMES = {
   provider: "relative mx-3 ps-2.5",
+  shelf: "relative mx-3 ps-2.5",
   folder:
     "relative mx-3 ps-5 after:pointer-events-none after:absolute after:inset-y-0 after:start-[1.125rem] after:z-0 after:w-px after:bg-sidebar-foreground/10 after:content-[''] forced-colors:after:bg-[CanvasText]",
 } as const;
@@ -1702,7 +1703,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null;
       case "environment":
         if (props.environmentLabel === null) return null;
-        if (props.nesting === "provider" || props.nesting === "folder") return null;
+        if (props.nesting === "provider" || props.nesting === "folder" || props.nesting === "shelf")
+          return null;
         return token.form === "compact" ? (
           compactEnvironment
         ) : (
@@ -2065,6 +2067,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {multiline || !shows("issues") ? null : issueBadge}
             {hasWorkflowSummary && thread.workflowSummary ? (
               <SidebarWorkflowInlineToggle threadRef={threadRef} summary={thread.workflowSummary} />
+            ) : null}
+            {!multiline && props.nesting === "shelf" && shows("agents") ? (
+              <span
+                aria-hidden
+                className="pointer-events-none inline-flex shrink-0 items-center gap-1"
+              >
+                {providerIcon}
+              </span>
             ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">

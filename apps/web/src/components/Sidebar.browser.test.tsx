@@ -1013,32 +1013,28 @@ describe("sidebar settled pagination", () => {
       </SidebarProvider>,
     );
     const settledRows = () => screen.container.querySelectorAll("[data-thread-item]").length;
-    const folderMore = () => screen.getByRole("button", { name: "Show 4 more", exact: true });
-    const globalMore = () => screen.getByRole("button", { name: "Show 25 more", exact: true });
-    await expect.element(folderMore()).toBeInTheDocument();
-    await expect.element(globalMore()).toBeInTheDocument();
-    expect(settledRows()).toBe(6);
-    expect(
-      screen.container
-        .querySelector('[data-sidebar-row="settled:more"]')
-        ?.getAttribute("data-sidebar-parent"),
-    ).toBe("section:settled");
+    const moreButton = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]');
+    await expect
+      .element(screen.getByRole("button", { name: "Show 25 more", exact: true }))
+      .toBeInTheDocument();
+    expect(settledRows()).toBe(10);
+    expect(moreButton()?.dataset.sidebarParent).toBe("section:settled");
 
     failing = true;
-    await act(() => (globalMore().element() as HTMLButtonElement).click());
+    await act(() => moreButton()!.click());
     const retryButton = screen.getByRole("button", {
       name: "Could not load older threads. Retry",
       exact: true,
     });
     await expect.element(retryButton).toBeInTheDocument();
-    expect(settledRows()).toBe(6);
-    await expect.element(folderMore()).toBeInTheDocument();
+    expect(settledRows()).toBe(10);
     await act(() => (retryButton.element() as HTMLButtonElement).click());
-    const showLoaded = screen.getByRole("button", { name: "Show 29 more", exact: true });
-    await expect.element(showLoaded).toBeInTheDocument();
-    expect(settledRows()).toBe(6);
-    await userEvent.click(showLoaded);
     await expect.poll(settledRows).toBe(35);
+    const showLoaded = screen.getByRole("button", { name: "Show 25 more", exact: true });
+    await expect.element(showLoaded).toBeInTheDocument();
+    await userEvent.click(showLoaded);
+    await expect.poll(settledRows).toBe(60);
   });
 
   // regression: #55393 one offline environment's failed page blocked revealing rows other environments already loaded
@@ -1075,24 +1071,21 @@ describe("sidebar settled pagination", () => {
     const more = () =>
       screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
     await expect
-      .element(screen.getByRole("button", { name: "Show 4 more", exact: true }))
+      .element(screen.getByRole("button", { name: "Show 25 more", exact: true }))
       .toBeInTheDocument();
     await vi.waitFor(() => expect(more()).not.toBeNull());
-    expect(settledRows()).toBe(6);
+    expect(settledRows()).toBe(10);
 
     await act(() => more().click());
-
-    const showLoaded = screen.getByRole("button", { name: "Show 29 more", exact: true });
-    await expect.element(showLoaded).toBeInTheDocument();
-    expect(settledRows()).toBe(6);
-    await userEvent.click(showLoaded);
     await expect.poll(settledRows).toBe(35);
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more", exact: true }));
+    await expect.poll(settledRows).toBe(60);
   });
 });
 
 describe("sidebar settled placement", () => {
   // regression: #57384 a settled thread showed in Active while its environment's config was missing
-  it("keeps a settled thread under its provider folder while its environment's config has not loaded", async () => {
+  it("keeps a settled thread in the Settled shelf while its environment's config has not loaded", async () => {
     const activeProject = project("active");
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
@@ -1115,15 +1108,10 @@ describe("sidebar settled placement", () => {
       screen.container.querySelector<HTMLElement>('[data-thread-item$="settled-thread"]');
     await expect.poll(settledRow).not.toBeNull();
 
+    expect(settledRow()!.dataset.sidebarSection).toBe("settled");
     const sidebarRow = settledRow()!.querySelector<HTMLElement>("[data-sidebar-row]")!;
-    const parent = sidebarRow.dataset.sidebarParent!;
-    expect(parent).toMatch(/^folder:/);
-    expect(parent.startsWith("shelf:")).toBe(false);
-    const folder = screen.container.querySelector<HTMLElement>(
-      `[data-sidebar-row="${CSS.escape(parent)}"]`,
-    );
-    expect(folder?.dataset.folderEnvironment).toBe("local");
-    expect(folder?.dataset.folderProvider).toBe("local:codex");
+    expect(sidebarRow.dataset.sidebarParent).toBe("section:settled");
+    expect(settledRow()!.dataset.sidebarNesting).toBe("shelf");
     expect(screen.container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
   });
 
@@ -1159,7 +1147,7 @@ describe("sidebar settled placement", () => {
     await expect.poll(settledRow).not.toBeNull();
 
     const sidebarRow = settledRow()!.querySelector<HTMLElement>("[data-sidebar-row]")!;
-    expect(sidebarRow.dataset.sidebarParent).toMatch(/^folder:/);
+    expect(sidebarRow.dataset.sidebarParent).toBe("section:settled");
     expect(screen.container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
     expect(settledRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
@@ -1257,39 +1245,36 @@ describe("sidebar archived shelf", () => {
     );
     expect(new Set(rowIds).size).toBe(rowIds.length);
     expect(rowIds.some((id) => id.startsWith("shelf:"))).toBe(false);
-    const archivedFolderId = rowIds.find((id) => id.startsWith("folder:archived:local:codex:"));
-    expect(archivedFolderId).toBeDefined();
+    expect(rowIds.filter((id) => id.startsWith("provider:"))).toEqual(["provider:local:codex"]);
+    expect(rowIds.filter((id) => id.startsWith("folder:"))).toEqual([
+      `folder:local:codex:local:${activeProject.workspaceRoot}`,
+    ]);
     const indexes = {
       active: rowIds.indexOf("local:active-thread"),
       settledSection: rowIds.indexOf("section:settled"),
       settledThread: rowIds.indexOf("local:settled-thread"),
       archivedSection: rowIds.indexOf("section:archived"),
-      archivedProvider: rowIds.indexOf("provider:archived:local:codex"),
-      archivedFolder: rowIds.indexOf(archivedFolderId!),
       archivedThread: rowIds.indexOf("archived:local:archived-thread"),
     };
     expect(Object.values(indexes).every((index) => index >= 0)).toBe(true);
     expect(indexes.active).toBeLessThan(indexes.settledSection);
     expect(indexes.settledSection).toBeLessThan(indexes.settledThread);
     expect(indexes.settledThread).toBeLessThan(indexes.archivedSection);
-    expect(indexes.archivedSection).toBeLessThan(indexes.archivedProvider);
-    expect(indexes.archivedProvider).toBeLessThan(indexes.archivedFolder);
-    expect(indexes.archivedFolder).toBeLessThan(indexes.archivedThread);
+    expect(indexes.archivedSection).toBeLessThan(indexes.archivedThread);
 
     expect(
-      container
-        .querySelector('[data-sidebar-row="provider:settled:local:codex"]')
-        ?.getAttribute("data-sidebar-parent"),
+      container.querySelector<HTMLElement>(
+        '[data-thread-item="local:settled-thread"] [data-sidebar-row]',
+      )?.dataset.sidebarParent,
     ).toBe("section:settled");
-    expect(
-      container
-        .querySelector('[data-sidebar-row="provider:archived:local:codex"]')
-        ?.getAttribute("data-sidebar-parent"),
-    ).toBe("section:archived");
     expect(
       container.querySelector<HTMLElement>('[data-testid="sidebar-archived-row"]')?.dataset
         .sidebarParent,
-    ).toBe(archivedFolderId);
+    ).toBe("section:archived");
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="sidebar-archived-row"]')?.dataset
+        .sidebarNesting,
+    ).toBe("shelf");
 
     const search = screen.getByRole("combobox", { name: "Search threads" });
     await userEvent.type(search.element(), "archived-thread");
@@ -2761,7 +2746,7 @@ describe("sidebar provider and directory grouping", () => {
       item(id).querySelector<HTMLElement>("[data-sidebar-row]")?.getAttribute("aria-label") ?? "";
 
     expect(item("root-settled").querySelector('[data-testid="sidebar-row-slim"]')).not.toBeNull();
-    expect(item("root-settled").querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(item("root-settled").querySelector('[data-slot="project-monogram"]')).not.toBeNull();
     expect(rowLabel("root-settled")).toMatch(/, demo-repo$/);
     expect(Math.round(item("root-settled").getBoundingClientRect().height)).toBe(36);
     expect(
@@ -2876,7 +2861,6 @@ describe("sidebar provider and directory grouping", () => {
     const container = screen.container;
     const workAlphaFolderId = `folder:local:codex:local:${alpha.workspaceRoot}`;
     const workBetaFolderId = `folder:local:claude:local:${beta.workspaceRoot}`;
-    const settledAlphaFolderId = `folder:settled:local:codex:local:${alpha.workspaceRoot}`;
 
     const providerRows = [
       ...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-provider-group"]'),
@@ -2885,12 +2869,12 @@ describe("sidebar provider and directory grouping", () => {
       providerRows.map(
         (row) => row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow,
       ),
-    ).toEqual(["provider:local:codex", "provider:local:claude", "provider:settled:local:codex"]);
+    ).toEqual(["provider:local:codex", "provider:local:claude"]);
     expect(
       providerRows.map(
         (row) => row.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarParent,
       ),
-    ).toEqual([undefined, undefined, "section:settled"]);
+    ).toEqual([undefined, undefined]);
 
     const folderButtons = [
       ...container.querySelectorAll<HTMLElement>(
@@ -2900,22 +2884,18 @@ describe("sidebar provider and directory grouping", () => {
     expect(folderButtons.map((row) => row.dataset.sidebarRow)).toEqual([
       workAlphaFolderId,
       workBetaFolderId,
-      settledAlphaFolderId,
     ]);
     expect(folderButtons.map((row) => row.dataset.sidebarParent)).toEqual([
       "provider:local:codex",
       "provider:local:claude",
-      "provider:settled:local:codex",
     ]);
     expect(folderButtons.map((row) => row.dataset.folderProvider)).toEqual([
       "local:codex",
       "local:claude",
-      "local:codex",
     ]);
     expect(folderButtons.map((row) => row.dataset.projectFolder)).toEqual([
       `local:${alpha.workspaceRoot}`,
       `local:${beta.workspaceRoot}`,
-      `local:${alpha.workspaceRoot}`,
     ]);
     expect(container.querySelector('[data-sidebar-row^="shelf:"]')).toBeNull();
 
@@ -2946,17 +2926,6 @@ describe("sidebar provider and directory grouping", () => {
       "local:working-codex",
       "local:snoozed-codex",
     ]);
-    expect(
-      followingThreads(folderButton(settledAlphaFolderId)).map((row) => row.dataset.threadItem),
-    ).toEqual(["local:settled-codex"]);
-    expect(followingThreads(folderButton(settledAlphaFolderId))[0]?.dataset.sidebarSection).toBe(
-      "settled",
-    );
-    expect(
-      followingThreads(folderButton(settledAlphaFolderId))[0]?.querySelector<HTMLElement>(
-        "[data-sidebar-row]",
-      )?.dataset.sidebarParent,
-    ).toBe(settledAlphaFolderId);
     expect(folderButton(`folder:local:codex:local:${beta.workspaceRoot}`)).toBeNull();
     expect(folderButton(`folder:local:codex:local:${gamma.workspaceRoot}`)).toBeNull();
     expect(folderButton(`folder:local:claude:local:${alpha.workspaceRoot}`)).toBeNull();
@@ -2965,13 +2934,24 @@ describe("sidebar provider and directory grouping", () => {
       followingThreads(folderButton(workBetaFolderId)).map((row) => row.dataset.threadItem),
     ).toEqual(["local:plain-claude"]);
 
+    const settledThread = container.querySelector<HTMLElement>(
+      '[data-thread-item="local:settled-codex"]',
+    );
+    expect(settledThread?.dataset.sidebarSection).toBe("settled");
+    const settledRow = settledThread?.querySelector<HTMLElement>("[data-sidebar-row]");
+    expect(settledRow?.dataset.sidebarParent).toBe("section:settled");
+    expect(settledThread?.dataset.sidebarNesting).toBe("shelf");
+
     const folderIds = new Set(folderButtons.map((row) => row.dataset.sidebarRow));
     const threadRows = [...container.querySelectorAll<HTMLElement>("[data-thread-item]")];
     expect(threadRows).toHaveLength(6);
     for (const row of threadRows) {
-      expect(
-        folderIds.has(row.querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.sidebarParent!),
-      ).toBe(true);
+      const nested = row.querySelector<HTMLElement>("[data-sidebar-row]")!;
+      if (row.dataset.sidebarSection === "settled") {
+        expect(nested.dataset.sidebarParent).toBe("section:settled");
+      } else {
+        expect(folderIds.has(nested.dataset.sidebarParent!)).toBe(true);
+      }
     }
     const allRowIds = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
       (row) => row.dataset.sidebarRow,

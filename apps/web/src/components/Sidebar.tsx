@@ -676,12 +676,6 @@ function useSidebarThreads(input: {
     providerOrder,
     keepEmpty: () => false,
   });
-  const settledGroupedTree = groupSidebarThreadsByProviderAndProject({
-    groups: projectGroups,
-    threads: settledShelfExpanded ? renderedSettledThreads : EMPTY_THREADS,
-    providerOrder,
-    keepEmpty: () => false,
-  });
   const settledFullTree = groupSidebarThreadsByProviderAndProject({
     groups: projectGroups,
     threads: shelves.visibleSettledThreads,
@@ -690,18 +684,10 @@ function useSidebarThreads(input: {
   });
 
   type SidebarTreeProvider = (typeof workGroupedTree.providers)[number];
-  const buildProviderGroups = (
-    providers: readonly SidebarTreeProvider[],
-    section: "settled" | null,
-  ) =>
+  const buildProviderGroups = (providers: readonly SidebarTreeProvider[]) =>
     providers.map((provider) => {
-      const sectionPrefix = section === null ? "" : `${section}:`;
-      const rowId =
-        section === null
-          ? sidebarProviderGroupRowId(provider.providerKey)
-          : `provider:${section}:${provider.providerKey}`;
-      const collapseKey =
-        section === null ? provider.providerKey : `${section}:${provider.providerKey}`;
+      const rowId = sidebarProviderGroupRowId(provider.providerKey);
+      const collapseKey = provider.providerKey;
       const providerEntries = providerEntriesByEnvironment.get(provider.environmentId);
       const providerEntry = providerEntries?.get(provider.instanceId);
       const providerCollapsed =
@@ -713,10 +699,8 @@ function useSidebarThreads(input: {
       const folders = providerCollapsed
         ? []
         : provider.folders.flatMap((folder) => {
-            const folderKey = `${sectionPrefix}${provider.providerKey}:${folder.group.projectKey}`;
-            const expansionKeys = sidebarFolderExpansionKeys(folder.group).map(
-              (key) => `${sectionPrefix}${key}`,
-            );
+            const folderKey = `${provider.providerKey}:${folder.group.projectKey}`;
+            const expansionKeys = sidebarFolderExpansionKeys(folder.group);
             const collapsed = !resolveProjectExpanded(projectExpandedById, expansionKeys);
             const showAll = !collapsed && showAllFolderKeys.has(folderKey);
             const tail = collapsed
@@ -770,17 +754,13 @@ function useSidebarThreads(input: {
       };
     });
 
-  const providerGroups = buildProviderGroups(workGroupedTree.providers, null);
-  const settledProviderGroups = buildProviderGroups(settledGroupedTree.providers, "settled");
+  const providerGroups = buildProviderGroups(workGroupedTree.providers);
   const fullOrderThreads = [
     ...workGroupedTree.providers.flatMap((provider) => [
       ...provider.folders.flatMap((folder) => folder.threads),
       ...provider.ungroupedThreads,
     ]),
-    ...settledFullTree.providers.flatMap((provider) => [
-      ...provider.folders.flatMap((folder) => folder.threads),
-      ...provider.ungroupedThreads,
-    ]),
+    ...shelves.visibleSettledThreads,
   ];
   const fullOrderThreadKeys = fullOrderThreads.map(threadShellKey);
   const fullThreadByKey = new Map(
@@ -790,10 +770,7 @@ function useSidebarThreads(input: {
     ...provider.folders.flatMap((folder) => folder.threads),
     ...provider.floatingThreads,
   ]);
-  const orderedSettledThreads = settledProviderGroups.flatMap((provider) => [
-    ...provider.folders.flatMap((folder) => folder.threads),
-    ...provider.floatingThreads,
-  ]);
+  const orderedSettledThreads = settledShelfExpanded ? renderedSettledThreads : EMPTY_THREADS;
   const orderedThreads = [...orderedWorkThreads, ...orderedSettledThreads];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
@@ -808,7 +785,6 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     workingShelfEnabled,
-    providerOrder,
     threads,
     searchableThreads:
       optimisticDrop === null
@@ -833,19 +809,16 @@ function useSidebarThreads(input: {
     settledShelfExpanded,
     toggleSettledShelf: () => setSettledShelfExpanded((current) => !current),
     providerGroups,
-    settledProviderGroups,
     workGroupedProviders: workGroupedTree.providers,
     settledFullProviders: settledFullTree.providers,
-    collapsedProviderKeys,
     toggleProviderGroup: (providerKey: string) =>
       setCollapsedProviderKeys((current) =>
         current.includes(providerKey)
           ? current.filter((key) => key !== providerKey)
           : [...current, providerKey],
       ),
-    toggleProjectFolder: (target: SidebarProjectFolderTarget, section: "settled" | null = null) => {
-      const sectionPrefix = section === null ? "" : `${section}:`;
-      const keys = sidebarFolderExpansionKeys(target.group).map((key) => `${sectionPrefix}${key}`);
+    toggleProjectFolder: (target: SidebarProjectFolderTarget) => {
+      const keys = sidebarFolderExpansionKeys(target.group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
     toggleProjectFolderShowAll: (folderKey: string) =>
@@ -1701,15 +1674,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     olderSettledFailed,
     hiddenSettledCount,
     settledCount,
-    providerOrder,
     showMoreSettled,
     settledShelfExpanded,
     toggleSettledShelf,
     providerGroups,
-    settledProviderGroups,
+    renderedSettledThreads,
     workGroupedProviders,
     settledFullProviders,
-    collapsedProviderKeys,
     toggleProviderGroup,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -1773,7 +1744,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
   pushOutlineSections(providerGroups, ["pinned", "active", "working", "snoozed"]);
-  pushOutlineSections(settledProviderGroups, ["settled"]);
+  const settledOutlineThreads = settledShelfExpanded ? renderedSettledThreads : EMPTY_THREADS;
+  if (settledOutlineThreads.length > 0) {
+    outlineSections.push({
+      ownerRowId: "section:settled",
+      section: "settled",
+      threads: settledOutlineThreads,
+    });
+  }
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: outlineSections,
@@ -2654,7 +2632,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupingSettings: projectGroupingSettings,
     primaryEnvironmentId,
     environmentLabelById,
-    providerOrder,
     resolve: messages,
   });
   const providerOptionMap = new Map<
@@ -2708,8 +2685,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   for (const provider of settledFullProviders) {
     ensureProviderOption(provider.environmentId, provider.instanceId);
   }
-  for (const provider of archivedTree.providers) {
-    ensureProviderOption(provider.environmentId, provider.instanceId);
+  for (const thread of archivedTree.threads) {
+    ensureProviderOption(
+      thread.environmentId,
+      thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+    );
   }
   const providerSwitcherOptions: SidebarProviderOption[] = [...providerOptionMap.values()];
   const selectedProviderScope: SidebarProviderScope =
@@ -2722,31 +2702,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     selectedProviderScope === "all"
       ? providerGroups
       : providerGroups.filter((provider) => provider.instanceId === selectedProviderScope);
-  const visibleSettledProviderGroups =
+  const visibleSettledThreads =
     selectedProviderScope === "all"
-      ? settledProviderGroups
-      : settledProviderGroups.filter((provider) => provider.instanceId === selectedProviderScope);
+      ? renderedSettledThreads
+      : renderedSettledThreads.filter(
+          (thread) =>
+            (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
+            selectedProviderScope,
+        );
   const visibleSettledCount =
     selectedProviderScope === "all"
       ? settledCount
       : settledFullProviders
           .filter((provider) => provider.instanceId === selectedProviderScope)
           .reduce((sum, provider) => sum + provider.threadCount, 0);
-  const visibleArchivedTree =
+  const visibleArchivedThreads =
     selectedProviderScope === "all"
-      ? archivedTree
-      : (() => {
-          const filteredProviders = archivedTree.providers.filter(
-            (provider) => provider.instanceId === selectedProviderScope,
-          );
-          return {
-            providers: filteredProviders,
-            threadCount: filteredProviders.reduce((sum, provider) => sum + provider.threadCount, 0),
-          };
-        })();
+      ? archivedTree.threads
+      : archivedTree.threads.filter(
+          (thread) =>
+            (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
+            selectedProviderScope,
+        );
   const hasGroupedTree = visibleProviderGroups.length > 0;
   const hasSettledContent = visibleSettledCount > 0;
-  const hasArchivedContent = visibleArchivedTree.threadCount > 0;
+  const hasArchivedContent = visibleArchivedThreads.length > 0;
   const archivedInitialLoading =
     archivedSnapshotsState.isLoading &&
     !hasArchivedContent &&
@@ -2842,12 +2822,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       pushRows(provider.floatingThreads, !provider.collapsed);
     }
-    for (const provider of settledProviderGroups) {
-      for (const folder of provider.folders) {
-        pushRows(folder.threads, true, folder.group);
-      }
-      pushRows(provider.floatingThreads, !provider.collapsed);
-    }
+    if (settledShelfExpanded) pushRows(visibleSettledThreads, true);
     return items;
   })();
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
@@ -4238,6 +4213,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     navigationParent: string,
                     inFolder: boolean,
                     folderGroup?: SidebarProjectSnapshot,
+                    flat = false,
                   ) => {
                     const threadKey = scopedThreadKey(
                       scopeThreadRef(thread.environmentId, thread.id),
@@ -4289,7 +4265,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                         }
                         layout={rowLayout}
-                        nesting={inFolder ? "folder" : "provider"}
+                        nesting={inFolder ? "folder" : flat ? "shelf" : "provider"}
                         section={section}
                         navigationParent={outline?.id ?? navigationParent}
                         variantAction={
@@ -4463,6 +4439,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       readonly includeOutlines: boolean;
                       readonly inFolder: boolean;
                       readonly folderGroup?: SidebarProjectSnapshot;
+                      readonly flat?: boolean;
                     },
                   ) => {
                     const renderedOutlines = new Set<string>();
@@ -4491,6 +4468,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           outline?.id ?? options.ownerRowId,
                           options.inFolder,
                           options.folderGroup,
+                          options.flat,
                         ),
                       );
                     }
@@ -4498,7 +4476,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
                   const pushProviderGroup = (
                     provider: (typeof providerGroups)[number],
-                    section: "work" | "settled",
                     hideHeader: boolean,
                   ) => {
                     const providerRowId = provider.rowId;
@@ -4515,7 +4492,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <SidebarProviderGroupHeader
                           key={`provider-group:${provider.rowId}`}
                           rowId={provider.rowId}
-                          navigationParent={section === "settled" ? "section:settled" : undefined}
                           providerKey={provider.providerKey}
                           displayName={displayName}
                           environmentLabel={
@@ -4535,11 +4511,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                       if (provider.collapsed) return;
                     }
-                    const folderParentRowId = hideHeader
-                      ? section === "settled"
-                        ? "section:settled"
-                        : undefined
-                      : providerRowId;
+                    const folderParentRowId = hideHeader ? undefined : providerRowId;
                     for (const folder of provider.folders) {
                       const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                       items.push(
@@ -4559,20 +4531,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           canNewThread={folder.canNewThread}
                           collapsed={folder.collapsed}
                           hiddenThreads={folder.hiddenThreads}
-                          onDragProject={
-                            section === "work"
-                              ? manualProjectOrder
-                                ? setDraggedProjectKey
-                                : undefined
-                              : undefined
-                          }
-                          draggedProject={section === "work" ? draggedProject : undefined}
-                          onDropProject={section === "work" ? dropProject : () => {}}
-                          onToggle={
-                            section === "work"
-                              ? toggleProjectFolder
-                              : (target) => toggleProjectFolder(target, "settled")
-                          }
+                          onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
+                          draggedProject={draggedProject}
+                          onDropProject={dropProject}
+                          onToggle={toggleProjectFolder}
                           onNewThread={startThreadInProjectFolder}
                           onContextMenu={handleProjectFolderContextMenu}
                         />,
@@ -4624,7 +4586,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   const hideWorkProviderHeader =
                     selectedProviderScope !== "all" && visibleProviderGroups.length === 1;
                   for (const provider of visibleProviderGroups) {
-                    pushProviderGroup(provider, "work", hideWorkProviderHeader);
+                    pushProviderGroup(provider, hideWorkProviderHeader);
                   }
                   items = shelfItems;
                   if (hasSettledContent) {
@@ -4639,12 +4601,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       />,
                     );
                     if (settledShelfExpanded) {
-                      const hideSettledProviderHeader =
-                        selectedProviderScope !== "all" &&
-                        visibleSettledProviderGroups.length === 1;
-                      for (const provider of visibleSettledProviderGroups) {
-                        pushProviderGroup(provider, "settled", hideSettledProviderHeader);
-                      }
+                      pushThreads(visibleSettledThreads, {
+                        ownerRowId: "section:settled",
+                        includeOutlines: true,
+                        inFolder: false,
+                        flat: true,
+                      });
                       if (hiddenSettledCount > 0) {
                         items.push(
                           <li key="settled-more" className="list-none">
@@ -4761,19 +4723,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 >
                                   {shelfItems}
                                   <SidebarArchivedSection
-                                    tree={visibleArchivedTree}
+                                    threads={visibleArchivedThreads}
                                     error={archivedSnapshotsState.error}
                                     isLoading={archivedSnapshotsState.isLoading}
                                     onRefresh={archivedSnapshotsState.refresh}
-                                    collapsedProviderKeys={collapsedProviderKeys}
-                                    onToggleProviderGroup={toggleProviderGroup}
                                     providerEntriesByEnvironment={providerEntriesByEnvironment}
-                                    environmentLabelById={environmentLabelById}
-                                    hideSingleProviderHeader={
-                                      selectedProviderScope !== "all" &&
-                                      visibleArchivedTree.providers.length === 1
-                                    }
-                                    onProjectContextMenu={handleProjectFolderContextMenu}
                                   />
                                 </ul>
                               </SidebarGroup>

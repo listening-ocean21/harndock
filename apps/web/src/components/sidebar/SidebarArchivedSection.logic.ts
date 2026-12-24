@@ -13,19 +13,11 @@ import {
   buildSidebarProjectSnapshots,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import {
-  groupSidebarThreadsByProviderAndProject,
-  type SidebarProviderThreadGroup,
-} from "../Sidebar.logic";
 
 export type ArchivedSidebarThread = EnvironmentThreadShell;
 
 export interface SidebarArchivedTree {
-  readonly providers: readonly SidebarProviderThreadGroup<
-    SidebarProjectSnapshot,
-    ArchivedSidebarThread
-  >[];
-  readonly threadCount: number;
+  readonly threads: readonly ArchivedSidebarThread[];
 }
 
 export function buildSidebarArchivedTree(input: {
@@ -37,7 +29,6 @@ export function buildSidebarArchivedTree(input: {
   readonly groupingSettings: ProjectGroupingSettings;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
-  readonly providerOrder: readonly string[];
   readonly resolve: MessageResolver;
 }): SidebarArchivedTree {
   const projectsByKey = new Map<string, EnvironmentProject>();
@@ -110,13 +101,5 @@ export function buildSidebarArchivedTree(input: {
     );
   });
 
-  return {
-    providers: groupSidebarThreadsByProviderAndProject({
-      groups: logicalGroups,
-      threads,
-      providerOrder: input.providerOrder,
-      keepEmpty: () => false,
-    }).providers,
-    threadCount: threads.length,
-  };
+  return { threads };
 }

@@ -9,15 +9,13 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-react";
-import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { useUiStateStore } from "../../uiStateStore";
 import { toastManager } from "../ui/toast";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
 import { SidebarArchivedSection } from "./SidebarArchivedSection";
@@ -119,7 +117,6 @@ function snapshotEntry(
 
 function buildTree(input: {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
-  readonly providerOrder?: readonly string[];
   readonly environmentLabels?: ReadonlyMap<EnvironmentId, string>;
   readonly excludedEnvironmentIds?: ReadonlySet<EnvironmentId>;
 }): SidebarArchivedTree {
@@ -132,7 +129,6 @@ function buildTree(input: {
     groupingSettings,
     primaryEnvironmentId: local,
     environmentLabelById: input.environmentLabels ?? new Map([[local, "Local"]]),
-    providerOrder: input.providerOrder ?? [],
     resolve: mSource,
   });
 }
@@ -168,25 +164,14 @@ function SectionHarness(props: {
   readonly isLoading?: boolean;
   readonly onRefresh?: () => void;
   readonly providerEntries?: ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>;
-  readonly environmentLabels?: ReadonlyMap<EnvironmentId, string>;
 }) {
-  const [collapsed, setCollapsed] = useState<readonly string[]>([]);
-  const environmentLabels = props.environmentLabels ?? new Map([[local, "Local"]]);
   return (
     <SidebarArchivedSection
-      tree={props.tree}
+      threads={props.tree.threads}
       error={props.error ?? null}
       isLoading={props.isLoading ?? false}
       onRefresh={props.onRefresh ?? state.refresh}
-      collapsedProviderKeys={collapsed}
-      onToggleProviderGroup={(key) =>
-        setCollapsed((current) =>
-          current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
-        )
-      }
       providerEntriesByEnvironment={props.providerEntries ?? providerEntries()}
-      environmentLabelById={environmentLabels}
-      onProjectContextMenu={() => {}}
     />
   );
 }
@@ -207,13 +192,8 @@ describe("SidebarArchivedSection", () => {
     expect(screen.container.querySelector('[data-testid="sidebar-archived-section"]')).toBeNull();
   });
 
-  it("renders provider, folder and thread layers and collapses them independently", async () => {
+  it("renders archived threads flat by archive time without provider or folder layers", async () => {
     resetState();
-    using stack = new DisposableStack();
-    const initialUi = useUiStateStore.getState();
-    stack.defer(() => useUiStateStore.setState(initialUi, true));
-    useUiStateStore.setState({ projectExpandedById: {} });
-
     const projects = [rawProject(alphaId, "T3 Code")];
     const tree = buildTree({
       snapshots: [
@@ -238,7 +218,6 @@ describe("SidebarArchivedSection", () => {
           }),
         ]),
       ],
-      providerOrder: [`${local}:codex`, `${local}:dsh`],
     });
 
     await using screen = await render(<SectionHarness tree={tree} />);
@@ -251,72 +230,31 @@ describe("SidebarArchivedSection", () => {
       container.querySelector('[data-testid="sidebar-archived-section"]')?.textContent,
     ).toContain("3");
 
-    const allRows = [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
-      (row) => row.dataset.sidebarRow,
-    );
-    expect(new Set(allRows).size).toBe(allRows.length);
-    expect(allRows.indexOf("provider:archived:local:codex")).toBeLessThan(
-      allRows.indexOf("provider:archived:local:dsh"),
-    );
-    expect(
-      container.querySelectorAll<HTMLElement>('[data-testid="sidebar-archived-row"]'),
-    ).toHaveLength(3);
-
-    const codexFolder = container.querySelector<HTMLElement>(
-      '[data-sidebar-row="folder:archived:local:codex:local:/projects/alpha"]',
-    );
-    expect(codexFolder?.dataset.sidebarParent).toBe("provider:archived:local:codex");
-    const codexRows = [
-      ...container.querySelectorAll<HTMLElement>(
-        '[data-testid="sidebar-archived-row"][data-sidebar-parent="folder:archived:local:codex:local:/projects/alpha"]',
-      ),
+    const rows = () => [
+      ...container.querySelectorAll<HTMLElement>('[data-testid="sidebar-archived-row"]'),
     ];
-    expect(codexRows.map((row) => row.dataset.sidebarRow)).toEqual([
+    expect(rows().map((row) => row.dataset.sidebarRow)).toEqual([
       "archived:local:newer-codex",
+      "archived:local:dsh-thread",
       "archived:local:older-codex",
     ]);
+    expect(rows().map((row) => row.dataset.sidebarParent)).toEqual([
+      "section:archived",
+      "section:archived",
+      "section:archived",
+    ]);
+    expect(rows().map((row) => row.dataset.sidebarNesting)).toEqual(["shelf", "shelf", "shelf"]);
+    expect(container.querySelector('[data-sidebar-row^="provider:"]')).toBeNull();
+    expect(container.querySelector('[data-sidebar-row^="folder:"]')).toBeNull();
 
     const sectionButton = container.querySelector<HTMLButtonElement>(
       '[data-testid="sidebar-archived-section"]',
     )!;
     await userEvent.click(sectionButton);
-    expect(container.querySelectorAll('[data-testid="sidebar-archived-row"]')).toHaveLength(0);
+    expect(rows()).toHaveLength(0);
     await userEvent.click(sectionButton);
-    await expect
-      .poll(() => container.querySelectorAll('[data-testid="sidebar-archived-row"]').length)
-      .toBe(3);
-
-    const codexProviderButton = container.querySelector<HTMLButtonElement>(
-      '[data-sidebar-row="provider:archived:local:codex"]',
-    )!;
-    await userEvent.click(codexProviderButton);
-    expect(
-      container.querySelector(
-        '[data-testid="sidebar-archived-row"][data-sidebar-row="archived:local:newer-codex"]',
-      ),
-    ).toBeNull();
-    expect(
-      container.querySelector(
-        '[data-testid="sidebar-archived-row"][data-sidebar-row="archived:local:dsh-thread"]',
-      ),
-    ).not.toBeNull();
-    await userEvent.click(codexProviderButton);
-
-    const folderButton = container.querySelector<HTMLButtonElement>(
-      '[data-sidebar-row="folder:archived:local:codex:local:/projects/alpha"]',
-    )!;
-    await userEvent.click(folderButton);
-    expect(
-      container.querySelector(
-        '[data-testid="sidebar-archived-row"][data-sidebar-row="archived:local:newer-codex"]',
-      ),
-    ).toBeNull();
-    await userEvent.click(folderButton);
-    await expect
-      .poll(() => container.querySelectorAll('[data-testid="sidebar-archived-row"]').length)
-      .toBe(3);
+    await expect.poll(() => rows().length).toBe(3);
   });
-
   it("unarchives on click and routes context menu unarchive/delete through thread actions", async () => {
     resetState();
     const target = scopeThreadRef(local, ThreadId.make("thread-action"));
@@ -404,9 +342,7 @@ describe("SidebarArchivedSection", () => {
     expect(state.contextMenuShow).not.toHaveBeenCalled();
     expect(state.unarchiveThread).not.toHaveBeenCalled();
     expect(state.confirmAndDeleteThread).not.toHaveBeenCalled();
-    expect(
-      container.querySelector('[data-sidebar-row="provider:archived:local:codex"]'),
-    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-archived-row"]')).not.toBeNull();
   });
 
   it("prevents duplicate actions, clears pending state after failure, and reports the error", async () => {
@@ -553,7 +489,7 @@ describe("SidebarArchivedSection", () => {
     );
   });
 
-  it("falls back to the provider row when archived project or provider metadata is missing", async () => {
+  it("renders an archived row without project or provider metadata", async () => {
     resetState();
     const tree = buildTree({
       snapshots: [
@@ -574,12 +510,10 @@ describe("SidebarArchivedSection", () => {
     const row = screen.container.querySelector<HTMLElement>(
       '[data-testid="sidebar-archived-row"]',
     )!;
-    expect(row.dataset.sidebarParent).toBe("provider:archived:local:dsh");
-    expect(row.dataset.sidebarNesting).toBe("provider");
+    expect(row.dataset.sidebarParent).toBe("section:archived");
+    expect(row.dataset.sidebarNesting).toBe("shelf");
     expect(screen.container.querySelector('[data-testid="sidebar-project-folder"]')).toBeNull();
-    expect(
-      screen.container.querySelector('[data-sidebar-row="provider:archived:local:dsh"]')
-        ?.textContent,
-    ).toContain("dsh");
+    expect(screen.container.querySelector('[data-testid="sidebar-provider-group"]')).toBeNull();
+    expect(row.textContent).toContain("Fallback thread");
   });
 });
