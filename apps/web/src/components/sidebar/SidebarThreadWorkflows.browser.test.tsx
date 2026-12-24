@@ -15,10 +15,7 @@ import {
 } from "../../../test/workflowFixtures";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useWorkflowDetailsStore } from "../../state/workflowDetailsStore";
-import {
-  SidebarThreadWorkflows,
-  SidebarWorkflowInlineToggle,
-} from "./SidebarThreadWorkflows";
+import { SidebarThreadWorkflows, SidebarWorkflowInlineToggle } from "./SidebarThreadWorkflows";
 
 const state = vi.hoisted(() => ({
   query: {

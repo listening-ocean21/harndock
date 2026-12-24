@@ -648,7 +648,8 @@ describe("compact shell wire codec", () => {
       workflowCount: 2,
     });
     expect(
-      (plainWire.threads[1]?.workflowSummary as Record<string, unknown> | undefined)?.latestActivityAt,
+      (plainWire.threads[1]?.workflowSummary as Record<string, unknown> | undefined)
+        ?.latestActivityAt,
     ).toBe("2026-10-02T12:30:00.000Z");
 
     const decodedPlain = decodeHttp(plainWire);

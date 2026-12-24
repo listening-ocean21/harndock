@@ -273,7 +273,11 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-halo-highlight)" }} stopOpacity="0.36" />
-          <stop offset="0.42" style={{ stopColor: "var(--stage-comet-halo-secondary)" }} stopOpacity="0.17" />
+          <stop
+            offset="0.42"
+            style={{ stopColor: "var(--stage-comet-halo-secondary)" }}
+            stopOpacity="0.17"
+          />
           <stop offset="1" style={{ stopColor: "var(--stage-comet-fade)" }} stopOpacity="0" />
         </radialGradient>
         <radialGradient
@@ -285,7 +289,11 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-violet-start)" }} stopOpacity="0.25" />
-          <stop offset="0.55" style={{ stopColor: "var(--stage-comet-violet-mid)" }} stopOpacity="0.09" />
+          <stop
+            offset="0.55"
+            style={{ stopColor: "var(--stage-comet-violet-mid)" }}
+            stopOpacity="0.09"
+          />
           <stop offset="1" style={{ stopColor: "var(--stage-comet-fade)" }} stopOpacity="0" />
         </radialGradient>
         <linearGradient
@@ -297,9 +305,21 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-tail-long-start)" }} stopOpacity="0.2" />
-          <stop offset="0.42" style={{ stopColor: "var(--stage-comet-tail-long-mid)" }} stopOpacity="0.58" />
-          <stop offset="0.72" style={{ stopColor: "var(--stage-comet-tail-rose)" }} stopOpacity="0.8" />
-          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-gold)" }} stopOpacity="0.94" />
+          <stop
+            offset="0.42"
+            style={{ stopColor: "var(--stage-comet-tail-long-mid)" }}
+            stopOpacity="0.58"
+          />
+          <stop
+            offset="0.72"
+            style={{ stopColor: "var(--stage-comet-tail-rose)" }}
+            stopOpacity="0.8"
+          />
+          <stop
+            offset="1"
+            style={{ stopColor: "var(--stage-comet-tail-gold)" }}
+            stopOpacity="0.94"
+          />
         </linearGradient>
         <linearGradient
           id={tailTopId}
@@ -310,8 +330,16 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-tail-top-start)" }} stopOpacity="0.1" />
-          <stop offset="0.58" style={{ stopColor: "var(--stage-comet-tail-top-mid)" }} stopOpacity="0.62" />
-          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-gold)" }} stopOpacity="0.8" />
+          <stop
+            offset="0.58"
+            style={{ stopColor: "var(--stage-comet-tail-top-mid)" }}
+            stopOpacity="0.62"
+          />
+          <stop
+            offset="1"
+            style={{ stopColor: "var(--stage-comet-tail-gold)" }}
+            stopOpacity="0.8"
+          />
         </linearGradient>
         <linearGradient
           id={tailBottomId}
@@ -322,8 +350,16 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-tail-bottom-start)" }} stopOpacity="0.18" />
-          <stop offset="0.62" style={{ stopColor: "var(--stage-comet-tail-rose)" }} stopOpacity="0.65" />
-          <stop offset="1" style={{ stopColor: "var(--stage-comet-tail-bottom-end)" }} stopOpacity="0.8" />
+          <stop
+            offset="0.62"
+            style={{ stopColor: "var(--stage-comet-tail-rose)" }}
+            stopOpacity="0.65"
+          />
+          <stop
+            offset="1"
+            style={{ stopColor: "var(--stage-comet-tail-bottom-end)" }}
+            stopOpacity="0.8"
+          />
         </linearGradient>
         <linearGradient
           id={streakId}
@@ -334,7 +370,11 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop style={{ stopColor: "var(--stage-comet-streak-start)" }} stopOpacity="0.1" />
-          <stop offset="0.55" style={{ stopColor: "var(--stage-comet-streak-mid)" }} stopOpacity="0.7" />
+          <stop
+            offset="0.55"
+            style={{ stopColor: "var(--stage-comet-streak-mid)" }}
+            stopOpacity="0.7"
+          />
           <stop offset="1" style={{ stopColor: "var(--stage-comet-gold)" }} stopOpacity="0.85" />
         </linearGradient>
         <radialGradient
@@ -388,9 +428,21 @@ function VectorCometArt({ compact = false }: { compact?: boolean }) {
         strokeWidth="0.8"
       />
 
-      <circle cx="362" cy="27" r="22" style={{ fill: "var(--stage-comet-glow)" }} fillOpacity="0.07" />
+      <circle
+        cx="362"
+        cy="27"
+        r="22"
+        style={{ fill: "var(--stage-comet-glow)" }}
+        fillOpacity="0.07"
+      />
       <circle cx="362" cy="27" r="10.5" fill={`url(#${orbId})`} />
-      <circle cx="359" cy="23.5" r="2.3" style={{ fill: "var(--stage-comet-white)" }} fillOpacity="0.66" />
+      <circle
+        cx="359"
+        cy="23.5"
+        r="2.3"
+        style={{ fill: "var(--stage-comet-white)" }}
+        fillOpacity="0.66"
+      />
 
       <path
         d="M238 4C240 13 244 17 253 18C244 19 240 23 238 32C236 23 232 19 223 18C232 17 236 13 238 4Z"

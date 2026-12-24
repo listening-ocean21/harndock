@@ -65,7 +65,8 @@ export const SidebarDeviceSwitcher = memo(function SidebarDeviceSwitcher(props: 
 
   const totalActive = devices.reduce((sum, device) => sum + device.activeCount, 0);
   const anyOtherWorking = devices.some(
-    (device) => device.hasWorking && selectedScope !== "all" && device.environmentId !== selectedScope,
+    (device) =>
+      device.hasWorking && selectedScope !== "all" && device.environmentId !== selectedScope,
   );
 
   // 2-3 devices: compact segmented control
@@ -146,10 +147,7 @@ export const SidebarDeviceSwitcher = memo(function SidebarDeviceSwitcher(props: 
 
   // >= 4 devices: compact dropdown selector
   return (
-    <div
-      data-testid="sidebar-device-switcher"
-      className="relative mx-2 mb-1.5 flex items-center"
-    >
+    <div data-testid="sidebar-device-switcher" className="relative mx-2 mb-1.5 flex items-center">
       <select
         aria-label={gt`Device scope`}
         value={selectedScope}

@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { foldSearchText } from "@t3tools/shared/path";
 
 export interface ArchivedThreadProject {
   readonly title: string;
@@ -44,10 +45,10 @@ export function filterArchivedThreadFolders<TProject, TThread extends ArchivedTh
   query: string,
   hasMultipleEnvironments: boolean,
 ): readonly ArchivedThreadFolder<TProject, TThread>[] {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedQuery = foldSearchText(query.trim());
   if (normalizedQuery.length === 0) return folders;
   const foldedQuery = foldSearchQuery(query);
-  const matches = (text: string) => text.toLocaleLowerCase().includes(normalizedQuery);
+  const matches = (text: string) => foldSearchText(text).includes(normalizedQuery);
   const filtered: ArchivedThreadFolder<TProject, TThread>[] = [];
   for (const folder of folders) {
     if (matches(folder.title)) {
