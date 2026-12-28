@@ -2943,6 +2943,13 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
+const resolveEffectiveDesktopProductName = Effect.fn("resolveEffectiveDesktopProductName")(
+  function* (version: string) {
+    const override = yield* Config.String("T3CODE_DESKTOP_PRODUCT_NAME").pipe(Config.option);
+    return Option.getOrUndefined(override)?.trim() || resolveDesktopProductName(version);
+  },
+);
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -2962,14 +2969,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const forkOverrides = yield* Config.all({
     appId: Config.String("T3CODE_DESKTOP_APP_ID").pipe(Config.option),
-    productName: Config.String("T3CODE_DESKTOP_PRODUCT_NAME").pipe(Config.option),
     allowUnsignedUpdates: Config.String("T3CODE_DESKTOP_ALLOW_UNSIGNED_UPDATES").pipe(
       Config.option,
     ),
   });
   const resolvedAppId = Option.getOrUndefined(forkOverrides.appId)?.trim() || DESKTOP_APP_ID;
-  const resolvedProductName =
-    Option.getOrUndefined(forkOverrides.productName)?.trim() || resolveDesktopProductName(version);
+  const resolvedProductName = yield* resolveEffectiveDesktopProductName(version);
   const allowUnsignedUpdates =
     Option.getOrUndefined(forkOverrides.allowUnsignedUpdates)?.trim() === "1";
 
@@ -4460,9 +4465,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (options.platform === "win") {
+    const productName = yield* resolveEffectiveDesktopProductName(appVersion);
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: `${productName}.exe`,
       targetArch: options.arch,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
