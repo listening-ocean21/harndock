@@ -102,6 +102,7 @@ function makeLayer(spend: { readonly cny: number; readonly status?: "ok" | "part
       return Effect.succeed(summary(spend.cny / (20 / 3), spend.status ?? "ok"));
     },
     refreshRates: Effect.die("unused"),
+    readRates: Effect.succeed(null),
   });
   const layerSpend = layerDshOfficialDailySpend.pipe(Layer.provide(layerUsage));
   const layerCore = ProviderReplayHarness.layerWithRegistry(

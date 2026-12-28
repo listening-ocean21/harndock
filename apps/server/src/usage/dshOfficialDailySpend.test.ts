@@ -65,6 +65,7 @@ function usageLayer(readSummary: UsageService.UsageService["Service"]["readSumma
   return Layer.succeed(UsageService.UsageService, {
     readSummary,
     refreshRates: Effect.die("unused"),
+    readRates: Effect.succeed(null),
   });
 }
 

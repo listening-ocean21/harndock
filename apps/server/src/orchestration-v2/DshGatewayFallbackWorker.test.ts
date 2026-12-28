@@ -121,6 +121,7 @@ function makeLayer(spendCny = 0) {
         Effect.map((nowMs) => summary(spendCny / (20 / 3), dshQuotaDay(nowMs))),
       ),
     refreshRates: Effect.die("unused"),
+    readRates: Effect.succeed(null),
   });
   const layerSpend = layerDshOfficialDailySpend.pipe(Layer.provide(layerUsage));
   return ProviderReplayHarness.layerWithRegistry(
