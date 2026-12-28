@@ -681,4 +681,24 @@ describe("compact shell wire codec", () => {
       ),
     ).toEqual(updated);
   });
+
+  it("preserves scheduledTaskOrigin across compact snapshots and sparse patches", () => {
+    const scheduled = makeFullThreadShell("thread:scheduled", { scheduledTaskOrigin: true });
+    const plain = makeFullThreadShell("thread:plain");
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 21,
+      projects: [makeProjectShell(projectA)],
+      threads: [scheduled, plain],
+      archivedThreads: [],
+    };
+    const wire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+
+    expect(wire.threads[0]?.scheduledTaskOrigin).toBe(true);
+    expect("scheduledTaskOrigin" in wire.threads[1]!).toBe(false);
+    expect(decodeHttp(wire)).toEqual(snapshot);
+    expect(decodePatch({ scheduledTaskOrigin: true })).toEqual({ scheduledTaskOrigin: true });
+  });
 });

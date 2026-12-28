@@ -122,10 +122,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     <li
       data-testid="sidebar-project-folder"
       data-sidebar-nesting={inProviderGroup ? "provider" : undefined}
-      className={cn(
-        "group/project-folder relative mt-1 list-none first:mt-0",
-        inProviderGroup && "mx-3",
-      )}
+      className={cn("group/project-folder relative list-none", inProviderGroup && "mx-3")}
     >
       <button
         type="button"
@@ -173,7 +170,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="@container/project-folder flex min-h-9 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-1.5 rounded-md px-2 text-left shadow-none outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
+        className="@container/project-folder flex min-h-6 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-1.5 rounded-md px-2 text-left shadow-none outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
         <ProjectFavicon
           project={group}
@@ -190,7 +187,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
                 );
               }}
-              className="min-w-7 flex-1 truncate text-[13px] font-semibold text-sidebar-foreground/90"
+              className="min-w-7 flex-1 truncate text-xs font-semibold text-sidebar-foreground/90"
               dir={textDirection(group.displayName)}
             />
           }
@@ -201,7 +198,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           {group.displayName}
         </SharedTooltipTrigger>
         {props.environmentLabel ? (
-          <span className="hidden min-w-0 max-w-16 shrink truncate rounded border border-sidebar-border/70 bg-sidebar-control-surface/60 px-1 text-[10px] font-normal text-sidebar-muted-foreground @min-[10rem]/project-folder:inline">
+          <span className="hidden min-w-0 max-w-16 shrink truncate rounded border border-sidebar-border/70 bg-sidebar-control-surface/60 px-1 text-3xs font-normal text-sidebar-muted-foreground @min-[10rem]/project-folder:inline">
             {props.environmentLabel}
           </span>
         ) : null}
@@ -228,7 +225,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           {hasCount ? (
             <span
               aria-label={String(hiddenThreads.length)}
-              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sidebar-control-surface px-1.5 text-[11px] font-medium tabular-nums text-sidebar-muted-foreground group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden"
+              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sidebar-control-surface px-1.5 text-2xs font-medium tabular-nums text-sidebar-muted-foreground group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden"
             >
               {hiddenThreadCountLabel}
             </span>

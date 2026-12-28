@@ -19,7 +19,14 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2"
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  RotateCcwIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -198,6 +205,8 @@ export default function SideThreadPane(props: {
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
   );
+  const archiveThread = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
+  const unarchiveThread = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
@@ -205,7 +214,9 @@ export default function SideThreadPane(props: {
   });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const isArchived = (shell?.archivedAt ?? projection?.thread.archivedAt ?? null) !== null;
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
   const addToChat = () => {
@@ -217,15 +228,62 @@ export default function SideThreadPane(props: {
       });
   };
 
+  const restoreSideChat = async () => {
+    if (!canOperate || shell === null || restoring) return;
+    setRestoring(true);
+    const result = await unarchiveThread({
+      environmentId: parentRef.environmentId,
+      input: { threadId },
+    });
+    setRestoring(false);
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: gt`Restored side chat`,
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not restore the side chat`,
+        description: thrownErrorMessage(error, m),
+      });
+    }
+  };
+
   const deleteSideChat = async () => {
     if (!canOperate || shell === null || deleting) return;
+    if (!isArchived) {
+      setDeleting(true);
+      const result = await archiveThread({
+        environmentId: parentRef.environmentId,
+        input: { threadId },
+      });
+      setDeleting(false);
+      if (result._tag === "Success") {
+        useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+        useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });
+        toastManager.add({
+          type: "info",
+          title: gt`Moved side chat to recycle bin`,
+        });
+      } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not delete the side chat`,
+          description: thrownErrorMessage(error, m),
+        });
+      }
+      return;
+    }
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
-            gt`Delete side chat "${{ title: shell.title }}"?`,
+            gt`Permanently delete side chat "${{ title: shell.title }}"?`,
             gt`This permanently clears its conversation history.`,
           ].join("\n"),
           { variant: "destructive" },
@@ -368,10 +426,27 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          {isArchived ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Restore side chat`}
+                  disabled={!canOperate || shell === null || restoring}
+                  onClick={() => void restoreSideChat()}
+                >
+                  <RotateCcwIcon />
+                </Button>
+              }
+              label={gt`Restore side chat`}
+              side="bottom"
+            />
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt`Delete side chat`}
+            aria-label={isArchived ? gt`Permanently delete side chat` : gt`Delete side chat`}
             disabled={!canOperate || shell === null || deleting}
             onClick={() => void deleteSideChat()}
           >

@@ -5,6 +5,7 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerAgentPicker } from "./ComposerAgentPicker";
 import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
@@ -132,23 +133,34 @@ export function ComposerControlsBar(props: {
     getModelDisabledReason,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
+  const activeInstanceId = providerCatalogPending
+    ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+    : selectedInstanceId;
+  const showAgentPicker = providerInstanceEntries.length > 0;
   const {
     accessDisplay,
     showModeBlock,
+    showAgentBlock,
+    agentHidden,
     hiddenBlockCount: restingHiddenBlockCount,
-    hiddenBlockIds: hiddenRestingBlockIds,
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
+    alwaysShowPermissions: !props.permissionsShownInStrip,
+    showAgentBlock: showAgentPicker,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
+  const handleAgentSelect = useStableCallback((instanceId: ProviderInstanceId, model: string) => {
+    onMultipleModelSelectionsChange(null);
+    onProviderModelSelect(instanceId, model);
+  });
   const traitsInput = resolveComposerTraitsInput({
     provider: selectedProvider,
     instanceId: selectedInstanceId,
@@ -164,24 +176,55 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
-  const restingBlockDefs = showModeBlock
-    ? [
-        {
-          id: "mode",
-          content: (
-            <ComposerFooterModeControls
-              runtimeMode={compatibleRuntimeMode}
-              runtimeModeOptions={compatibleRuntimeModeOptions}
-              size={controlSize}
-              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
-              accessDisplay={accessDisplay}
-              emphasized={!accessMatchesDefault}
-              onRuntimeModeChange={handleRuntimeModeChange}
-            />
-          ),
-        },
-      ]
-    : [];
+  const instanceIndicatorBackground = composerControlsCollapsed
+    ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
+    : "var(--contrast-input)";
+  const restingBlockDefs: Array<{
+    readonly id: "mode" | "agent";
+    readonly content: React.ReactNode;
+  }> = [];
+  if (showModeBlock) {
+    restingBlockDefs.push({
+      id: "mode",
+      content: (
+        <ComposerFooterModeControls
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={compatibleRuntimeModeOptions}
+          size={controlSize}
+          hidden={composerControlsHidden || overflowShowsPermissions}
+          accessDisplay={accessDisplay}
+          emphasized={!accessMatchesDefault}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
+      ),
+    });
+  }
+  if (showAgentBlock) {
+    restingBlockDefs.push({
+      id: "agent",
+      content: (
+        <ComposerAgentPicker
+          activeInstanceId={activeInstanceId}
+          instanceEntries={providerInstanceEntries}
+          modelOptionsByInstance={modelOptionsByInstance}
+          lockedProvider={lockedProvider}
+          lockedContinuationGroupKey={lockedContinuationGroupKey}
+          multipleModelsEnabled={multipleModelsEnabled}
+          multipleModelSelections={multipleModelSelections}
+          routeKind={routeKind}
+          size={controlSize}
+          hidden={composerControlsHidden || agentHidden}
+          disabled={providerCatalogPending || isSendBusy}
+          {...(modelPickerIconClassName ? { iconClassName: modelPickerIconClassName } : {})}
+          instanceIndicatorBackground={instanceIndicatorBackground}
+          getModelDisabledReason={getModelDisabledReason}
+          onSelectAgent={handleAgentSelect}
+          onOpenProviderSetup={onOpenProviderSetup}
+          {...(onAddProvider ? { onAddProvider } : {})}
+        />
+      ),
+    });
+  }
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -197,11 +240,7 @@ export function ComposerControlsBar(props: {
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
-      activeInstanceId={
-        providerCatalogPending
-          ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
-          : selectedInstanceId
-      }
+      activeInstanceId={activeInstanceId}
       model={
         providerCatalogPending
           ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
@@ -213,6 +252,7 @@ export function ComposerControlsBar(props: {
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}
+      hideTriggerProviderIcon={showAgentBlock && !agentHidden}
       triggerClassName={cn(
         "group/model-trigger",
         MODEL_TRIGGER_STATES,
@@ -234,11 +274,7 @@ export function ComposerControlsBar(props: {
       }
       terminalOpen={terminalOpen}
       open={modelPickerOpen}
-      instanceIndicatorBackground={
-        composerControlsCollapsed
-          ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
-          : "var(--contrast-input)"
-      }
+      instanceIndicatorBackground={instanceIndicatorBackground}
       {...(modelPickerIconClassName
         ? { activeProviderIconClassName: modelPickerIconClassName }
         : {})}
@@ -265,8 +301,6 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
-
       <>
         {restingBlockDefs.map((def, index) => {
           const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
@@ -290,26 +324,29 @@ export function ComposerControlsBar(props: {
             </div>
           );
         })}
-        <div
-          data-resting-controls-overflow
-          aria-hidden={hiddenRestingBlockIds.length === 0 || undefined}
-          inert={hiddenRestingBlockIds.length === 0 || undefined}
-          className={cn(
-            "min-w-0 shrink-0",
-            hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
-          )}
-        >
-          <CompactComposerControlsMenu
-            runtimeMode={compatibleRuntimeMode}
-            runtimeModeOptions={compatibleRuntimeModeOptions}
-            size={controlSize}
-            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
-            // Permissions join the overflow only when their normal home is in it.
-            showPermissions={overflowShowsPermissions}
-            onRuntimeModeChange={handleRuntimeModeChange}
-          />
-        </div>
       </>
+
+      {composerModelPicker}
+
+      <div
+        data-resting-controls-overflow
+        aria-hidden={!overflowShowsPermissions || undefined}
+        inert={!overflowShowsPermissions || undefined}
+        className={cn(
+          "min-w-0 shrink-0",
+          !overflowShowsPermissions && "pointer-events-none invisible absolute",
+        )}
+      >
+        <CompactComposerControlsMenu
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={compatibleRuntimeModeOptions}
+          size={controlSize}
+          hidden={composerControlsHidden || !overflowShowsPermissions}
+          // Permissions join the overflow only when their normal home is in it.
+          showPermissions={overflowShowsPermissions}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
+      </div>
     </>
   );
 }

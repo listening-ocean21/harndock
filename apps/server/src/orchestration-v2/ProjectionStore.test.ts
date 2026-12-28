@@ -21,6 +21,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -30,6 +31,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
+  IDLE_COMPACTION_TEXT,
   isLiveSubagentShell,
   isListedThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
@@ -2090,6 +2092,84 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       assert.equal(yield* store.canStartQueuedRun(threadId), status === "queued");
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("marks shells with any scheduled-task user message and ignores idle compactions", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const threadIds = {
+      scheduled: ThreadId.make("thread:scheduled-origin"),
+      plain: ThreadId.make("thread:plain-origin"),
+      compaction: ThreadId.make("thread:compaction-origin"),
+    } as const;
+    for (const threadId of Object.values(threadIds)) {
+      yield* store.apply(threadCreatedEvent(`event:${threadId}:created`, makeThread(threadId, at)));
+    }
+    yield* store.apply(
+      messageUpdatedEvent(
+        "event:scheduled-origin:scheduled",
+        makeMessage(threadIds.scheduled, MessageId.make("message:scheduled-origin"), at, {
+          role: "user",
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+        }),
+      ),
+    );
+    yield* store.apply(
+      messageUpdatedEvent(
+        "event:scheduled-origin:follow-up",
+        makeMessage(
+          threadIds.scheduled,
+          MessageId.make("message:scheduled-follow-up"),
+          DateTime.add(at, { minutes: 1 }),
+          { role: "user" },
+        ),
+      ),
+    );
+    yield* store.apply(
+      messageUpdatedEvent(
+        "event:plain-origin:user",
+        makeMessage(threadIds.plain, MessageId.make("message:plain-origin"), at, {
+          role: "user",
+        }),
+      ),
+    );
+    yield* store.apply(
+      messageUpdatedEvent(
+        "event:compaction-origin:compact",
+        makeMessage(threadIds.compaction, MessageId.make("message:compaction-origin"), at, {
+          role: "user",
+          text: IDLE_COMPACTION_TEXT,
+          createdBy: "agent",
+          creationSource: "server",
+          scheduledTaskId: ScheduledTaskId.make("task:compact"),
+        }),
+      ),
+    );
+
+    const traced = traceSqlStatements();
+    const snapshot = yield* store.getShellSnapshot().pipe(Effect.withTracer(traced.tracer));
+    for (const [kind, threadId] of Object.entries(threadIds)) {
+      const sqlShell = snapshot.threads.find((thread) => thread.id === threadId);
+      const memoryShell = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      assert.equal(sqlShell?.scheduledTaskOrigin, kind === "scheduled" ? true : undefined);
+      assert.equal(memoryShell.scheduledTaskOrigin, sqlShell?.scheduledTaskOrigin);
+    }
+
+    const shellQuery = traced.statements.find((statement) =>
+      statement.includes("AS scheduled_task_origin"),
+    );
+    assert.isDefined(shellQuery);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${shellQuery}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "orchestration_v2_projection_messages_scheduled_task_idx");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -15226,5 +15306,132 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-01T00:07:00.000Z' WHERE thread_id = ${threadId}`;
         assert.deepStrictEqual(yield* countFts, [0, 0]);
       }),
+  );
+
+  it.effect("projects latestTaskSteps from the latest todo_list into thread shells", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:shell-task-steps");
+      const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+      const run1Id = RunId.make("run:shell-task-steps:1");
+      const run2Id = RunId.make("run:shell-task-steps:2");
+      const node1Id = NodeId.make("node:shell-task-steps:1");
+      const node2Id = NodeId.make("node:shell-task-steps:2");
+
+      yield* store.apply(
+        threadCreatedEvent("event:shell-task-steps:create", makeThread(threadId, createdAt)),
+      );
+      assert.strictEqual(
+        (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.latestTaskSteps,
+        undefined,
+      );
+
+      yield* store.apply({
+        id: EventId.make("event:shell-task-steps:run1"),
+        type: "run.updated",
+        threadId,
+        runId: run1Id,
+        occurredAt: createdAt,
+        payload: makeRun(threadId, run1Id, createdAt, {
+          ordinal: 1,
+          status: "running",
+          rootNodeId: node1Id,
+        }),
+      });
+      yield* store.apply({
+        id: EventId.make("event:shell-task-steps:plan1"),
+        type: "plan.updated",
+        threadId,
+        runId: run1Id,
+        nodeId: node1Id,
+        occurredAt: createdAt,
+        payload: {
+          id: PlanId.make("plan:shell-task-steps:1"),
+          threadId,
+          runId: run1Id,
+          nodeId: node1Id,
+          status: "active",
+          kind: "todo_list",
+          steps: [
+            { id: "s1", text: "Inspect code", status: "completed" },
+            { id: "s2", text: "Edit projection", status: "running" },
+            { id: "s3", text: "Run tests", status: "pending" },
+          ],
+        },
+      });
+      assert.deepStrictEqual(
+        (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.latestTaskSteps,
+        [
+          { text: "Inspect code", status: "completed" },
+          { text: "Edit projection", status: "running" },
+          { text: "Run tests", status: "pending" },
+        ],
+      );
+
+      // When the run fails while a step was running, that step projects as failed.
+      yield* store.apply({
+        id: EventId.make("event:shell-task-steps:run1-failed"),
+        type: "run.updated",
+        threadId,
+        runId: run1Id,
+        occurredAt: DateTime.makeUnsafe("2026-12-01T00:01:00.000Z"),
+        payload: makeRun(threadId, run1Id, createdAt, {
+          ordinal: 1,
+          status: "failed",
+          rootNodeId: node1Id,
+          completedAt: DateTime.makeUnsafe("2026-12-01T00:01:00.000Z"),
+        }),
+      });
+      assert.deepStrictEqual(
+        (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.latestTaskSteps,
+        [
+          { text: "Inspect code", status: "completed" },
+          { text: "Edit projection", status: "failed" },
+          { text: "Run tests", status: "pending" },
+        ],
+      );
+
+      // A newer run's todo_list supersedes the older run's steps in the shell.
+      yield* store.apply({
+        id: EventId.make("event:shell-task-steps:run2"),
+        type: "run.updated",
+        threadId,
+        runId: run2Id,
+        occurredAt: DateTime.makeUnsafe("2026-12-01T00:03:00.000Z"),
+        payload: makeRun(threadId, run2Id, DateTime.makeUnsafe("2026-12-01T00:02:00.000Z"), {
+          ordinal: 2,
+          status: "completed",
+          rootNodeId: node2Id,
+          completedAt: DateTime.makeUnsafe("2026-12-01T00:03:00.000Z"),
+        }),
+      });
+      yield* store.apply({
+        id: EventId.make("event:shell-task-steps:plan2"),
+        type: "plan.updated",
+        threadId,
+        runId: run2Id,
+        nodeId: node2Id,
+        occurredAt: DateTime.makeUnsafe("2026-12-01T00:03:00.000Z"),
+        payload: {
+          id: PlanId.make("plan:shell-task-steps:2"),
+          threadId,
+          runId: run2Id,
+          nodeId: node2Id,
+          status: "completed",
+          kind: "todo_list",
+          steps: [
+            { id: "s1", text: "Fix bug", status: "completed" },
+            { id: "s2", text: "Verify build", status: "completed" },
+          ],
+        },
+      });
+      assert.deepStrictEqual(
+        (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.latestTaskSteps,
+        [
+          { text: "Fix bug", status: "completed" },
+          { text: "Verify build", status: "completed" },
+        ],
+      );
+    }),
   );
 });

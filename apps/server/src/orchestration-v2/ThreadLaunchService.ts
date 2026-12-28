@@ -1792,7 +1792,10 @@ const make = Effect.gen(function* () {
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
-              modelSelection: input.modelSelection,
+              modelSelection:
+                input.reuseExistingThread === true
+                  ? input.modelSelection
+                  : committedThread.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
               createdBy: input.createdBy,
               creationSource: input.creationSource,

@@ -1,3 +1,4 @@
+import { DSH_ACP_AGENT_ID, isDshLocalAcpCommand } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
@@ -19,7 +20,11 @@ function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
   if (provider.driver !== "acpRegistry") return undefined;
   const instanceConfig = config.settings.providerInstances?.[provider.instanceId]?.config;
   if (instanceConfig === null || typeof instanceConfig !== "object") return undefined;
-  if ("source" in instanceConfig && instanceConfig.source === "local") return undefined;
+  if ("source" in instanceConfig && instanceConfig.source === "local") {
+    const commandPath = "commandPath" in instanceConfig ? instanceConfig.commandPath : undefined;
+    const commandArgs = "commandArgs" in instanceConfig ? instanceConfig.commandArgs : undefined;
+    return isDshLocalAcpCommand(commandPath, commandArgs) ? DSH_ACP_AGENT_ID : undefined;
+  }
   const agentId = "agentId" in instanceConfig ? instanceConfig.agentId : undefined;
   return typeof agentId === "string" ? agentId.trim() || undefined : undefined;
 }

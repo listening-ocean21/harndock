@@ -234,6 +234,7 @@ export interface EnvironmentThreadShell {
   readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
   /** The workflow run this thread is an agent step of, if it is one. */
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
+  readonly scheduledTaskOrigin?: true | undefined;
   readonly workflowSummary?: EnvironmentThreadWorkflowSummary;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
@@ -248,6 +249,7 @@ export interface EnvironmentThreadShell {
   /** Guest messages waiting for the owner to send or dismiss. */
   readonly pendingGuestMessageCount?: number;
   readonly hasActionableProposedPlan: boolean;
+  readonly latestTaskSteps?: OrchestrationV2ThreadShell["latestTaskSteps"];
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
   >;
@@ -421,6 +423,7 @@ export function presentThreadShell(
     delegatedFrom: thread.delegatedFrom ?? null,
     handoff: thread.handoff ?? null,
     workflowRun: thread.workflowRun ?? null,
+    ...(thread.scheduledTaskOrigin ? { scheduledTaskOrigin: true as const } : {}),
     ...(thread.workflowSummary === undefined
       ? {}
       : {
@@ -448,6 +451,7 @@ export function presentThreadShell(
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
+    ...(thread.latestTaskSteps === undefined ? {} : { latestTaskSteps: thread.latestTaskSteps }),
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
     runningSubagentCount:
       thread.runningSubagentCount ??

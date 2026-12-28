@@ -368,7 +368,8 @@ const restartAfterInterruptedRun = (
     const [row] = yield* sql<{
       last_run_status: string;
       next_run_at: string | null;
-    }>`SELECT last_run_status, next_run_at FROM scheduled_tasks WHERE task_id = 'once-interrupted'`;
+      recent_runs_json: string;
+    }>`SELECT last_run_status, next_run_at, recent_runs_json FROM scheduled_tasks WHERE task_id = 'once-interrupted'`;
     return { launches: yield* Ref.get(launches), row };
   }).pipe(Effect.provide(SqlitePersistence.layerMemory));
 
@@ -377,6 +378,13 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
     const { launches, row } = yield* restartAfterInterruptedRun(false);
     assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
+    assert.deepEqual(JSON.parse(row?.recent_runs_json ?? "[]"), [
+      {
+        startedAt: "2026-09-09T12:00:01.000Z",
+        status: "failed",
+        error: "Run was interrupted by a server restart.",
+      },
+    ]);
   }),
 );
 
@@ -385,6 +393,13 @@ it.effect("a one-time run a restart interrupted after dispatch is not sent again
     const { launches, row } = yield* restartAfterInterruptedRun(true);
     assert.deepEqual(launches, []);
     assert.equal(row?.next_run_at, null);
+    assert.deepEqual(JSON.parse(row?.recent_runs_json ?? "[]"), [
+      {
+        startedAt: "2026-09-09T12:00:01.000Z",
+        status: "failed",
+        error: "Run was interrupted by a server restart.",
+      },
+    ]);
   }),
 );
 
@@ -393,6 +408,13 @@ it.effect("an interval run a restart interrupted before dispatch still sends its
     const { launches, row } = yield* restartAfterInterruptedRun(false, "interval");
     assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
+    assert.deepEqual(JSON.parse(row?.recent_runs_json ?? "[]"), [
+      {
+        startedAt: "2026-09-09T12:00:01.000Z",
+        status: "failed",
+        error: "Run was interrupted by a server restart.",
+      },
+    ]);
   }),
 );
 
@@ -1846,4 +1868,529 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const recentRunInput = {
+  id: ScheduledTaskId.make("task:recent-runs"),
+  title: "Nightly triage",
+  prompt: "Triage new issues",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 60_000 },
+  projectId: ProjectId.make("project:removed"),
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  threadMode: "new_thread",
+} as const;
+
+it.effect("a failed dispatch is kept in recentRuns with its error and survives edits", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(recentRunInput);
+      const first = yield* service.runNow({ id: recentRunInput.id });
+      assert.lengthOf(first.task.recentRuns ?? [], 1);
+      assert.equal(first.task.recentRuns?.[0]?.startedAt, first.task.lastRunAt);
+      assert.equal(first.task.recentRuns?.[0]?.status, "failed");
+      assert.equal(first.task.recentRuns?.[0]?.error, "Project not found.");
+      yield* TestClock.adjust("1 second");
+      const second = yield* service.runNow({ id: recentRunInput.id });
+      assert.notEqual(first.task.lastRunAt, second.task.lastRunAt);
+      assert.deepEqual(
+        second.task.recentRuns?.map((run) => run.startedAt),
+        [first.task.lastRunAt, second.task.lastRunAt],
+      );
+      const edited = yield* service.upsert({ ...recentRunInput, title: "Renamed" });
+      assert.equal(edited.task.recentRuns?.length, 2);
+      assert.equal(edited.task.recentRuns?.[1]?.startedAt, second.task.lastRunAt);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("recentRuns keeps only the last 16 finished runs", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(recentRunInput);
+      const started: Array<string | null> = [];
+      for (let index = 0; index < 17; index++) {
+        const { task } = yield* service.runNow({ id: recentRunInput.id });
+        started.push(task.lastRunAt);
+        yield* TestClock.adjust("1 second");
+      }
+      const [stored] = (yield* service.list()).tasks;
+      assert.lengthOf(stored?.recentRuns ?? [], 16);
+      assert.deepEqual(
+        stored?.recentRuns?.map((run) => run.startedAt),
+        started.slice(-16),
+      );
+      const [row] = yield* sql<{ readonly count: number }>`
+        SELECT json_array_length(recent_runs_json) AS count FROM scheduled_tasks
+        WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.equal(row?.count, 16);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("recentRuns skips unknown entries and a corrupt column resets on the next finish", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(recentRunInput);
+      const valid = {
+        startedAt: "2026-11-01T06:00:00.000Z",
+        status: "succeeded" as const,
+        error: null,
+      };
+      yield* sql`
+        UPDATE scheduled_tasks SET recent_runs_json = ${JSON.stringify([
+          valid,
+          { ...valid, status: "skipped" },
+          { startedAt: "nope", status: "failed", error: null },
+        ])} WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.deepEqual((yield* service.list()).tasks[0]?.recentRuns, [valid]);
+
+      yield* sql`
+        UPDATE scheduled_tasks SET recent_runs_json = '{}' WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.equal((yield* service.list()).tasks[0]?.recentRuns, undefined);
+
+      const { task } = yield* service.runNow({ id: recentRunInput.id });
+      assert.deepEqual(
+        task.recentRuns?.map((run) => run.status),
+        ["failed"],
+      );
+
+      yield* sql`
+        UPDATE scheduled_tasks SET recent_runs_json = 'not json' WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.equal((yield* service.list()).tasks[0]?.recentRuns, undefined);
+
+      yield* sql`
+        UPDATE scheduled_tasks SET recent_runs_json = '1' WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.equal((yield* service.list()).tasks[0]?.recentRuns, undefined);
+      yield* service.runNow({ id: recentRunInput.id });
+      assert.lengthOf((yield* service.list()).tasks[0]?.recentRuns ?? [], 1);
+
+      const oversized = Array.from({ length: 20 }, (_, index) => ({
+        startedAt: `2026-11-01T06:${index.toString().padStart(2, "0")}:00.000Z`,
+        status: "succeeded",
+        error: null,
+      }));
+      yield* sql`
+        UPDATE scheduled_tasks SET recent_runs_json = ${JSON.stringify(oversized)}
+        WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.lengthOf((yield* service.list()).tasks[0]?.recentRuns ?? [], 16);
+      yield* service.runNow({ id: recentRunInput.id });
+      const [converged] = yield* sql<{ readonly length: number }>`
+        SELECT json_array_length(recent_runs_json) AS length FROM scheduled_tasks
+        WHERE task_id = ${recentRunInput.id}
+      `;
+      assert.equal(converged?.length, 1);
+      const [afterReset] = (yield* service.list()).tasks;
+      assert.lengthOf(afterReset?.recentRuns ?? [], 1);
+      assert.equal(afterReset?.recentRuns?.[0]?.startedAt, afterReset?.lastRunAt);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a long dispatch error is truncated in recentRuns", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:long-error");
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: (input) =>
+          Effect.fail(
+            new Orchestrator.OrchestratorDispatchError({
+              commandId: input.commandId,
+              commandType: "thread.send",
+              cause: "x".repeat(500),
+            }),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        id: ScheduledTaskId.make("task:long-error"),
+        title: "Long error",
+        prompt: "Run",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      yield* service.upsert(input);
+      const { task } = yield* service.runNow({ id: input.id });
+      assert.equal(task.lastRunStatus, "failed");
+      assert.equal(task.recentRuns?.[0]?.error, "x".repeat(200));
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a finished run is appended to recentRuns when its turn completes", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:recent-runs");
+    const layer = makeScheduledTaskServiceLayer({ sql });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:recent-runs-success"),
+        title: "Recent runs",
+        prompt: "Do the work",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const dispatched = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+      );
+      const recorded = yield* Effect.forkChild(dispatched);
+      yield* TestClock.adjust("1 minute");
+      const afterDispatch = Option.getOrThrow(yield* Fiber.join(recorded))!;
+      assert.equal(afterDispatch.recentRuns, undefined);
+      assert.equal(afterDispatch.lastRunInProgress, true);
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const completedAt = yield* DateTime.now;
+      const appended = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.recentRuns?.length === 1),
+        Stream.runHead,
+      );
+      const waiting = yield* Effect.forkChild(appended);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:recent-runs:completed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: completedAt,
+            payload: { ...run, status: "completed", completedAt },
+          },
+        ],
+      });
+      const finished = Option.getOrThrow(yield* Fiber.join(waiting))!;
+      assert.lengthOf(finished.recentRuns ?? [], 1);
+      assert.equal(finished.recentRuns?.[0]?.startedAt, afterDispatch.lastRunAt);
+      assert.equal(finished.recentRuns?.[0]?.status, "succeeded");
+      assert.equal(finished.recentRuns?.[0]?.error, null);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a gate failure while a run is pending does not add or tint its recentRuns entry", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:gate-history");
+    const threadId = ThreadId.make("thread:gate-history");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    } as const;
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      adapters: [
+        makeCapturingCodexAdapter(capturedTurns, {
+          response: "ok",
+          modelSelection,
+          holdTurn: Effect.never,
+        }),
+      ],
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:gate-history"),
+        title: "Gate history",
+        prompt: "Run the gated task",
+        enabled: true,
+        gateScript: "test -f ready",
+        sendMode: "auto",
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const dispatched = yield* service.runNow({ id: task.id });
+      yield* effectWorker.drain();
+      yield* awaitRunningTurn(threadManagement, threadId);
+      assert.equal(dispatched.task.lastRunStatus, "succeeded");
+      assert.isTrue(dispatched.task.lastRunInProgress);
+      assert.equal(dispatched.task.recentRuns, undefined);
+
+      const gated = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) => current?.lastRunError === "Gate scripts cannot run on this server.",
+          ),
+          Stream.runHead,
+        ),
+      );
+      yield* TestClock.adjust("66 seconds");
+      const gatedTask = Option.getOrThrow(yield* Fiber.join(gated))!;
+      assert.equal(gatedTask.lastRunStatus, "failed");
+      assert.equal(gatedTask.recentRuns, undefined);
+      const [pending] = yield* sql<{ readonly pending: string | null }>`
+        SELECT pending_outcome_message_id AS pending FROM scheduled_tasks WHERE task_id = ${task.id}
+      `;
+      assert.isNotNull(pending?.pending);
+
+      const records = yield* threadManagement.getThreadRecords(threadId, ["runs", "messages"]);
+      const taskMessage = records.messages.find((message) => message.scheduledTaskId === task.id)!;
+      const trackedRun = records.runs.find((run) => run.id === taskMessage.runId)!;
+      const completedAt = yield* DateTime.now;
+      const finished = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) => (current?.recentRuns?.length ?? 0) === 1 && !current?.lastRunInProgress,
+          ),
+          Stream.runHead,
+        ),
+      );
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:gate-history:completed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: completedAt,
+            payload: { ...trackedRun, status: "completed", completedAt },
+          },
+        ],
+      });
+      const finalTask = Option.getOrThrow(yield* Fiber.join(finished))!;
+      assert.deepEqual(finalTask.recentRuns, [
+        { startedAt: dispatched.task.lastRunAt!, status: "succeeded", error: null },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task recreated with the same id starts with empty recentRuns", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(recentRunInput);
+      yield* service.runNow({ id: recentRunInput.id });
+      yield* service.delete({ id: recentRunInput.id });
+      const recreated = yield* service.upsert(recentRunInput);
+      assert.equal(recreated.task.recentRuns, undefined);
+      const { task } = yield* service.runNow({ id: recentRunInput.id });
+      assert.lengthOf(task.recentRuns ?? [], 1);
+      assert.equal(task.recentRuns?.[0]?.startedAt, task.lastRunAt);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a run finishing after its task was deleted and recreated leaves the new task untouched",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(Effect.die("synthetic dispatch failure")),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(recentRunInput);
+        const run = yield* service.runNow({ id: recentRunInput.id }).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* service.delete({ id: recentRunInput.id });
+        const recreated = yield* service.upsert(recentRunInput);
+        assert.equal(recreated.task.recentRuns, undefined);
+        assert.equal(recreated.task.lastRunStatus, "never");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(run);
+        const [current] = (yield* service.list()).tasks;
+        assert.equal(current?.recentRuns, undefined);
+        assert.equal(current?.lastRunStatus, "never");
+        assert.equal(current?.runCount, 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("recentRuns survive pausing and resuming a task", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(recentRunInput);
+      yield* service.runNow({ id: task.id });
+      const paused = yield* service.setEnabled({ id: task.id, enabled: false });
+      assert.lengthOf(paused.task.recentRuns ?? [], 1);
+      const resumed = yield* service.setEnabled({ id: task.id, enabled: true });
+      assert.equal(resumed.task.recentRuns?.[0]?.startedAt, paused.task.recentRuns?.[0]?.startedAt);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("releaseStuckRun appends a failed run to recentRuns", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: () =>
+          sql`UPDATE scheduled_tasks SET schedule_json = 'broken' WHERE task_id = ${recentRunInput.id}`.pipe(
+            Effect.orDie,
+            Effect.andThen(Effect.die("synthetic dispatch failure")),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(recentRunInput);
+      const failure = yield* service.runNow({ id: recentRunInput.id }).pipe(Effect.flip);
+      assert.isTrue(isScheduledTaskError(failure));
+      const [stored] = yield* sql<{
+        readonly last_run_status: string;
+        readonly recent_runs_json: string;
+      }>`SELECT last_run_status, recent_runs_json FROM scheduled_tasks WHERE task_id = ${recentRunInput.id}`;
+      assert.equal(stored?.last_run_status, "failed");
+      const history = JSON.parse(stored?.recent_runs_json ?? "[]") as Array<{
+        startedAt: string;
+        status: string;
+        error: string | null;
+      }>;
+      assert.lengthOf(history, 1);
+      assert.equal(history[0]?.status, "failed");
+      assert.equal(history[0]?.startedAt, "2026-11-01T07:00:00.000Z");
+      assert.isNotNull(history[0]?.error);
+      yield* sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"interval","everyMs":60000}'
+        WHERE task_id = ${recentRunInput.id}`;
+      const [task] = (yield* service.list()).tasks;
+      assert.equal(task?.recentRuns?.[0]?.status, "failed");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run with no known outcome clears pending without adding recentRuns", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:early-return");
+    const threadId = ThreadId.make("thread:early-return");
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) => Effect.succeed(makeStubLaunchResult(threadId, input)),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:early-return"),
+        title: "Early return",
+        prompt: "No message in thread",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const settled = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) =>
+              current?.lastRunStatus === "succeeded" && current.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+        ),
+      );
+      const dispatched = yield* service.runNow({ id: task.id });
+      assert.equal(dispatched.task.lastRunStatus, "succeeded");
+      const finalTask = Option.getOrThrow(yield* Fiber.join(settled))!;
+      assert.equal(finalTask.recentRuns, undefined);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

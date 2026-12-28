@@ -246,6 +246,18 @@ export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Typ
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
+export const SCHEDULED_TASK_RECENT_RUN_LIMIT = 16;
+export const SCHEDULED_TASK_RECENT_RUN_ERROR_MAX_CHARS = 200;
+
+export const ScheduledTaskRecentRunStatus = Schema.Literals(["succeeded", "failed"]);
+export type ScheduledTaskRecentRunStatus = typeof ScheduledTaskRecentRunStatus.Type;
+
+export const ScheduledTaskRecentRun = Schema.Struct({
+  startedAt: IsoDateTime,
+  status: ScheduledTaskRecentRunStatus,
+  error: Schema.NullOr(Schema.String),
+});
+export type ScheduledTaskRecentRun = typeof ScheduledTaskRecentRun.Type;
 export const ScheduledTaskSendMode = Schema.Literals(["queue", "auto"]);
 export type ScheduledTaskSendMode = typeof ScheduledTaskSendMode.Type;
 
@@ -309,6 +321,8 @@ export const ScheduledTask = Schema.Struct({
   /** The last run was sent and its turn has not ended, so its status is not final yet. */
   lastRunInProgress: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** Finished runs in completion order, oldest first. Excludes a run still queued or running. */
+  recentRuns: Schema.optional(ForwardCompatibleArray(ScheduledTaskRecentRun)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),

@@ -23,6 +23,7 @@ import { SidebarShelfHeader } from "./SidebarShelfHeader";
 import type { ArchivedSidebarThread } from "./SidebarArchivedSection.logic";
 import {
   SIDEBAR_NESTING_CLASS_NAMES,
+  ScheduledTaskIndicator,
   SidebarProviderStack,
   type SidebarProviderEntry,
 } from "./SidebarThreadRow";
@@ -136,7 +137,8 @@ function ArchivedThreadRow(props: {
           providerEntryByInstanceId={props.providerEntryByInstanceId}
         />
       </span>
-      <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
+      <span className="inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums text-sidebar-muted-foreground">
+        {thread.scheduledTaskOrigin ? <ScheduledTaskIndicator /> : null}
         <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
       </span>
     </div>

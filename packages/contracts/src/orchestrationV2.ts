@@ -28,6 +28,7 @@ import {
   MessageId,
   EnvironmentId,
   NodeId,
+  ForwardCompatibleArray,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
@@ -1804,6 +1805,23 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
 
+export const THREAD_SHELL_TASK_STEP_LIMIT = 12;
+export const THREAD_SHELL_TASK_STEP_TEXT_MAX_CHARS = 120;
+
+export const OrchestrationV2ShellTaskStepStatus = Schema.Literals([
+  "pending",
+  "running",
+  "completed",
+  "failed",
+]);
+export type OrchestrationV2ShellTaskStepStatus = typeof OrchestrationV2ShellTaskStepStatus.Type;
+
+export const OrchestrationV2ShellTaskStep = Schema.Struct({
+  text: TrimmedNonEmptyString,
+  status: OrchestrationV2ShellTaskStepStatus,
+});
+export type OrchestrationV2ShellTaskStep = typeof OrchestrationV2ShellTaskStep.Type;
+
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
@@ -2843,6 +2861,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Set only while some run blocks a user-started move, a queued one held after Stop included. */
   handoffBlocked: Schema.optional(Schema.Literal(true)),
+  /** The thread has a scheduled-task prompt. Absent from older servers. */
+  scheduledTaskOrigin: Schema.optional(Schema.Literal(true)),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
@@ -2857,6 +2877,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   hasActionableProposedPlan: Schema.Boolean,
+  /** Steps of the latest todo_list for sidebar progress bars. Absent when none or from older servers. */
+  latestTaskSteps: Schema.optional(ForwardCompatibleArray(OrchestrationV2ShellTaskStep)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2939,6 +2961,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
   blockedOnThreadWait: OrchestrationV2ThreadShell.fields.blockedOnThreadWait,
   handoffBlocked: OrchestrationV2ThreadShell.fields.handoffBlocked,
+  scheduledTaskOrigin: OrchestrationV2ThreadShell.fields.scheduledTaskOrigin,
   status: Schema.optionalKey(OrchestrationV2ThreadShell.fields.status),
   lastError: OrchestrationV2ThreadShell.fields.lastError,
   lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
@@ -2955,6 +2978,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   hasActionableProposedPlan: Schema.optionalKey(
     OrchestrationV2ThreadShell.fields.hasActionableProposedPlan,
   ),
+  latestTaskSteps: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestTaskSteps),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
@@ -3977,6 +4001,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    /** Server-initiated DSH gateway fallback: only applies while this failed gateway run still owns the thread. */
+    dshGatewayFallbackOfRunId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -4011,6 +4037,8 @@ export const OrchestrationV2Command = Schema.Union([
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
+    /** Server-initiated DSH gateway fallback: only starts while this failed gateway run still owns the thread. */
+    dshGatewayFallbackOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),

@@ -19,6 +19,40 @@ const AcpRegistryAgentId = TrimmedNonEmptyString.check(
 const ACP_REGISTRY_CDN_HOSTNAME = "cdn.agentclientprotocol.com";
 const ACP_REGISTRY_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
+/** Synthetic agent ID used by T3 Code to brand local DeepSeek Harness (DSH) ACP instances. */
+export const DSH_ACP_AGENT_ID = "deepseek-harness";
+
+const DSH_EXECUTABLES = new Set(["dsh", "dsh.exe", "dsh.cmd", "dsh.bat"]);
+
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2 && (trimmed[0] === '"' || trimmed[0] === "'")) {
+    const quote = trimmed[0];
+    if (trimmed[trimmed.length - 1] === quote) return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export function isBareDshCommandName(commandPath: string): boolean {
+  const trimmed = stripWrappingQuotes(commandPath).toLowerCase();
+  return DSH_EXECUTABLES.has(trimmed);
+}
+
+export function isDshLocalAcpCommand(commandPath: unknown, commandArgs?: unknown): boolean {
+  if (typeof commandPath === "string") {
+    const normalized = stripWrappingQuotes(commandPath).replaceAll("\\", "/").toLowerCase();
+    const basename = normalized.split("/").filter(Boolean).at(-1);
+    if (basename !== undefined && DSH_EXECUTABLES.has(basename)) return true;
+  }
+  if (Array.isArray(commandArgs)) {
+    for (const arg of commandArgs) {
+      if (typeof arg !== "string") continue;
+      if (arg.toLowerCase().includes("dsh-desktop-host")) return true;
+    }
+  }
+  return false;
+}
+
 export function officialAcpRegistryIconUrlForAgentId(
   agentId: string | null | undefined,
 ): string | null {

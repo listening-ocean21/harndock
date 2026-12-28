@@ -115,6 +115,7 @@ export function makeThreadFixture(overrides: ThreadFixtureOverrides = {}): Threa
     createdBy: "user",
     creationSource: "web",
     latestRunId: overrides.latestRun?.runId ?? null,
+    ...(overrides.scheduledTaskOrigin ? { scheduledTaskOrigin: true as const } : {}),
     activeRunId: overrides.runtime?.activeRunId ?? null,
     status: overrides.runtime?.status ?? "idle",
     pendingRuntimeRequest: null,

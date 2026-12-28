@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CalendarClockIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -41,6 +47,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarQuotaWidget } from "./SidebarQuotaWidget";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -303,10 +310,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
+  };
+
+  const handleScheduledTasksClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/scheduled-tasks" });
   };
 
   const handleBackClick = () => {
@@ -364,9 +374,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          {!hiddenEntries.includes("scheduledTasks") ? (
+            <SidebarUtilityItem
+              icon={<CalendarClockIcon />}
+              label={gt`Scheduled tasks`}
+              onClick={handleScheduledTasksClick}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />
+      {!isOnUtilityPage && !hiddenEntries.includes("usage") ? <SidebarQuotaWidget /> : null}
       <SidebarUpdatePill />
       <SidebarHostPressureWarning />
     </SidebarMenu>

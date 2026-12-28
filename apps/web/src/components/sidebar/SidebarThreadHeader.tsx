@@ -1,6 +1,5 @@
-import { Link, useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CalendarClockIcon, PinIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -12,7 +11,7 @@ import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { SidebarInput, SidebarMenuButton, useSidebarMobile } from "../ui/sidebar";
+import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
 import {
@@ -59,86 +58,64 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
-  const scheduledTasksOpen = useLocation({
-    select: (location) => location.pathname === "/settings/scheduled-tasks",
-  });
-  const { isMobile, setOpenMobile } = useSidebarMobile();
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="isolate flex items-center gap-1">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-          <SidebarSearchInput
-            inputRef={searchInputRef}
-            query={searchQuery}
-            onQueryChange={onSearchQueryChange}
-            onFocus={onSearchFocus}
-            onKeyDown={onSearchKeyDown}
-            isSearching={isSearching}
-            resultKeys={searchResultKeys}
-            highlight={searchHighlight}
-          />
-          {isSearching ? (
-            <Button
-              type="button"
-              size="icon-micro"
-              variant="ghost-muted"
-              className="shrink-0"
-              aria-label={gt`Clear thread search`}
-              onClick={() => {
-                onClearSearch();
-                searchInputRef.current?.focus();
-              }}
-            >
-              <XIcon className="size-3" />
-            </Button>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center">
-          {hasProjects ? projectScope : null}
-          <SidebarHeaderIconButton
-            label={gt`New thread`}
-            tooltip={
-              showNewThreadInProjectHint ? (
-                <span className="flex flex-col gap-0.5">
-                  <span>{newThreadLabel}</span>
-                  <span className="text-muted-foreground">
-                    {newThreadInProjectShortcutLabel
-                      ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
-                      : gt`New thread in current project: Shift+click`}
-                  </span>
-                </span>
-              ) : (
-                newThreadLabel
-              )
-            }
-            disabled={newThreadDisabled}
-            onClick={onNewThread}
-          >
-            <SquarePenIcon />
-          </SidebarHeaderIconButton>
-        </div>
-      </div>
-      <SidebarMenuButton
-        render={<Link to="/settings/scheduled-tasks" />}
-        isActive={scheduledTasksOpen}
-        aria-current={scheduledTasksOpen ? "page" : undefined}
-        onClick={() => {
-          if (isMobile) setOpenMobile(false);
-        }}
-      >
-        <CalendarClockIcon aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{gt`Scheduled tasks`}</span>
-        <PinIcon
-          aria-label={gt`Pinned`}
-          role="img"
-          className="ms-auto size-3.5 shrink-0 fill-current"
+    <div className="isolate flex items-center gap-1">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        <SidebarSearchInput
+          inputRef={searchInputRef}
+          query={searchQuery}
+          onQueryChange={onSearchQueryChange}
+          onFocus={onSearchFocus}
+          onKeyDown={onSearchKeyDown}
+          isSearching={isSearching}
+          resultKeys={searchResultKeys}
+          highlight={searchHighlight}
         />
-      </SidebarMenuButton>
+        {isSearching ? (
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            className="shrink-0"
+            aria-label={gt`Clear thread search`}
+            onClick={() => {
+              onClearSearch();
+              searchInputRef.current?.focus();
+            }}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {hasProjects ? projectScope : null}
+        <SidebarHeaderIconButton
+          label={gt`New thread`}
+          tooltip={
+            showNewThreadInProjectHint ? (
+              <span className="flex flex-col gap-0.5">
+                <span>{newThreadLabel}</span>
+                <span className="text-muted-foreground">
+                  {newThreadInProjectShortcutLabel
+                    ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+                    : gt`New thread in current project: Shift+click`}
+                </span>
+              </span>
+            ) : (
+              newThreadLabel
+            )
+          }
+          disabled={newThreadDisabled}
+          onClick={onNewThread}
+        >
+          <SquarePenIcon />
+        </SidebarHeaderIconButton>
+      </div>
     </div>
   );
 }

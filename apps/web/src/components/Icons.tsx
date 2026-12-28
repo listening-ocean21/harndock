@@ -677,3 +677,14 @@ export const AlarmClockFilledIcon: Icon = (props) => (
     {...props}
   />
 );
+
+export const DeepSeekIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path
+      d="M3.8 14.1c1.1-4.1 4.6-6.9 9.1-6.9 3.8 0 7 2.3 8.1 5.6.2.6-.1 1.3-.7 1.5-1.4.4-2.6.1-3.5-.6-.6 2.2-2.7 3.8-5.4 3.8-3.8 0-7-1.4-7.6-3.4Z"
+      fill="#4d6bfe"
+    />
+    <path d="M2.4 10.6c1.2-.1 2.4.4 2.9 1.5-1 .7-2.2.8-3.2.2.4-.5.4-1.2.3-1.7Z" fill="#4d6bfe" />
+    <circle cx="15" cy="11.4" r="1.15" fill="var(--background)" />
+  </svg>
+);

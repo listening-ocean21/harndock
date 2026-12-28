@@ -131,6 +131,9 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -966,6 +969,120 @@ function taskActionsId(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
   return `scheduled-task-actions-${environmentId}:${taskId}`;
 }
 
+const RUN_HISTORY_BAR_CLASS = {
+  succeeded: "h-3 w-[3px] rounded-full bg-success",
+  failed: "h-4 w-[3px] rounded-[1px] bg-destructive",
+  running: "h-4 w-[3px] rounded-full bg-info",
+  queued: "h-4 w-[3px] rounded-full bg-muted-foreground/40",
+} as const;
+
+export function ScheduledTaskRunHistory({
+  task,
+  timestampFormat,
+}: {
+  readonly task: ScheduledTask;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const live = reportedScheduledRunStatus(task);
+  const bars: Array<{
+    key: string;
+    tone: keyof typeof RUN_HISTORY_BAR_CLASS;
+    startedAt: string | null;
+    error: string | null;
+    statusLabel: string;
+  }> = (task.recentRuns ?? []).map((run, index) => ({
+    key: `run-${index}-${run.startedAt}`,
+    tone: run.status,
+    startedAt: run.startedAt,
+    error: run.error,
+    statusLabel: messages(RUN_STATUS_LABELS[run.status]),
+  }));
+  if (live === "running" || live === "queued") {
+    bars.push({
+      key: "live",
+      tone: live,
+      startedAt: task.lastRunAt,
+      error: null,
+      statusLabel:
+        live === "queued"
+          ? gt({ context: "scheduled task run status" })`Queued`
+          : messages(RUN_STATUS_LABELS.running),
+    });
+  }
+  if (bars.length === 0) return null;
+  const currentIndex = Math.min(activeIndex ?? bars.length - 1, bars.length - 1);
+  return (
+    <div
+      role="list"
+      aria-label={gt`Recent runs`}
+      className="flex shrink-0 flex-nowrap items-center gap-0.5"
+      onFocus={(event) => {
+        const index = Number((event.target as HTMLElement).dataset.runIndex);
+        if (Number.isInteger(index)) setActiveIndex(index);
+      }}
+      onKeyDown={(event) => {
+        const index = Number((event.target as HTMLElement).dataset.runIndex);
+        if (!Number.isInteger(index)) return;
+        const next =
+          event.key === "ArrowLeft"
+            ? Math.max(0, index - 1)
+            : event.key === "ArrowRight"
+              ? Math.min(bars.length - 1, index + 1)
+              : event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? bars.length - 1
+                  : null;
+        if (next === null) return;
+        event.preventDefault();
+        event.currentTarget.querySelectorAll<HTMLElement>("[data-run-index]")[next]?.focus();
+      }}
+    >
+      {bars.map((bar, index) => {
+        const timeText =
+          bar.startedAt === null ? null : formatDateTimeTimestamp(bar.startedAt, timestampFormat);
+        const ariaLabel =
+          timeText === null
+            ? bar.statusLabel
+            : bar.error === null
+              ? gt`${{ status: bar.statusLabel }} at ${{ time: timeText }}`
+              : gt`${{ status: bar.statusLabel }} at ${{ time: timeText }}: ${{ error: bar.error }}`;
+        return (
+          <SharedTooltipTrigger
+            key={bar.key}
+            render={
+              <span
+                role="listitem"
+                aria-label={ariaLabel}
+                tabIndex={index === currentIndex ? 0 : -1}
+                data-run-index={index}
+                data-run-status={bar.tone}
+                className="flex h-5 w-1.5 shrink-0 cursor-default items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <span aria-hidden className={cn(RUN_HISTORY_BAR_CLASS[bar.tone])} />
+              </span>
+            }
+            label={
+              <span className="block max-w-72 space-y-0.5">
+                {timeText === null ? null : <span className="block">{timeText}</span>}
+                <span className="block">{bar.statusLabel}</span>
+                {bar.error === null ? null : (
+                  <span className="block line-clamp-3 break-words text-destructive">
+                    {bar.error}
+                  </span>
+                )}
+              </span>
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function ScheduledTaskRow({
   environmentId,
   task,
@@ -1089,6 +1206,7 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
+          <ScheduledTaskRunHistory task={task} timestampFormat={timestampFormat} />
           <Switch
             checked={task.enabled}
             disabled={busy || !canOperate}

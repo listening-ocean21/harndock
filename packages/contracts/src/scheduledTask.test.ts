@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskSchedule, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import {
+  ScheduledTask,
+  ScheduledTaskSchedule,
+  ScheduledTaskUpsertSchedule,
+} from "./scheduledTask.ts";
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
@@ -61,5 +65,27 @@ describe("WebhookFilterPath", () => {
       signature: null,
       filters: [{ path, op: "exists" }],
     });
+  });
+});
+
+describe("ScheduledTask recentRuns", () => {
+  const decodeRecentRuns = Schema.decodeUnknownSync(ScheduledTask.fields.recentRuns);
+  const succeeded = {
+    startedAt: "2026-12-25T03:00:00.000Z",
+    status: "succeeded",
+    error: null,
+  } as const;
+  const failed = {
+    startedAt: "2026-12-25T04:00:00.000Z",
+    status: "failed",
+    error: "boom",
+  } as const;
+
+  it("keeps finished runs and drops entries from a newer server", () => {
+    expect(decodeRecentRuns([succeeded, { ...succeeded, status: "skipped" }, failed])).toEqual([
+      succeeded,
+      failed,
+    ]);
+    expect(decodeRecentRuns(undefined)).toBeUndefined();
   });
 });

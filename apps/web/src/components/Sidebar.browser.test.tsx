@@ -69,7 +69,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SidebarProjectFolderHeader } from "./sidebar/SidebarProjectFolderHeader";
 import { SidebarProviderGroupHeader } from "./sidebar/SidebarProviderGroupHeader";
-import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SidebarThreadStepProgress, SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -1152,6 +1152,110 @@ describe("sidebar settled placement", () => {
     expect(settledRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
+
+describe("sidebar scheduled task indicator", () => {
+  it("shows the automation icon before the time on scheduled sidebar rows only", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const activeProject = project("scheduled");
+    const thread = (id: string, overrides: Partial<Parameters<typeof makeThreadFixture>[0]> = {}) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(id),
+        title: id,
+        ...overrides,
+      });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    stack.defer(() => vi.mocked(useProjects).mockRestore());
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("scheduled-active", { scheduledTaskOrigin: true }),
+      thread("plain-active"),
+      thread("scheduled-settled", {
+        scheduledTaskOrigin: true,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+      thread("plain-settled", {
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigEnvironmentIds).mockRestore());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => vi.mocked(useHandleNewThread).mockRestore());
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const item = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+    await expect.poll(() => item("scheduled-active")).not.toBeNull();
+    await expect.poll(() => item("scheduled-settled")).not.toBeNull();
+
+    expect(
+      item("scheduled-active")!.querySelector('[data-testid="sidebar-row-card"]'),
+    ).not.toBeNull();
+    expect(
+      item("scheduled-settled")!.querySelector('[data-testid="sidebar-row-slim"]'),
+    ).not.toBeNull();
+
+    const expectIndicatorBeforeTime = (row: Element, label: string) => {
+      const icon = row.querySelector<HTMLElement>('[data-testid="scheduled-task-indicator"]');
+      expect(icon, label).not.toBeNull();
+      expect(icon!.getAttribute("aria-label"), label).toBe("Automation");
+      const following = [...icon!.parentElement!.childNodes].find((node) => node !== icon);
+      expect(following?.textContent?.trim(), label).not.toBe("");
+      expect(
+        icon!.compareDocumentPosition(following!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        label,
+      ).not.toBe(0);
+    };
+    expectIndicatorBeforeTime(item("scheduled-active")!, "scheduled-active");
+    expectIndicatorBeforeTime(item("scheduled-settled")!, "scheduled-settled");
+    expect(
+      item("plain-active")!.querySelector('[data-testid="scheduled-task-indicator"]'),
+    ).toBeNull();
+    expect(
+      item("plain-settled")!.querySelector('[data-testid="scheduled-task-indicator"]'),
+    ).toBeNull();
+
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "active");
+    const results = screen.getByRole("listbox", { name: "Thread search results" });
+    const scheduledResult = results.getByRole("option", { name: /scheduled-active/ });
+    const plainResult = results.getByRole("option", { name: /plain-active/ });
+    await expect.element(scheduledResult).toBeVisible();
+    await expect.element(plainResult).toBeVisible();
+    expectIndicatorBeforeTime(scheduledResult.element(), "scheduled-active search result");
+    expect(
+      plainResult.element().querySelector('[data-testid="scheduled-task-indicator"]'),
+    ).toBeNull();
+  });
+});
+
 describe("sidebar archived shelf", () => {
   it("places Archived below Settled and excludes archived threads from live search", async () => {
     using stack = new DisposableStack();
@@ -4220,7 +4324,7 @@ describe("sidebar provider and directory grouping", () => {
   });
 });
 
-it("pins the scheduled tasks link above the scrollable sidebar and activates it", async () => {
+it("places the scheduled tasks shortcut in the sidebar footer utility bar and opens scheduled tasks", async () => {
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -4250,16 +4354,58 @@ it("pins the scheduled tasks link above the scrollable sidebar and activates it"
     </SidebarProvider>,
   );
 
-  const link = screen.getByRole("link", { name: /Scheduled tasks/ });
-  await expect.element(link).toBeVisible();
-  const linkElement = link.element() as HTMLAnchorElement;
-  expect(linkElement.closest('[data-slot="sidebar-content"]')).toBeNull();
-  expect(linkElement.querySelector('[role="img"][aria-label="Pinned"]')).not.toBeNull();
+  expect(screen.getByRole("link", { name: /Scheduled tasks/ }).query()).toBeNull();
+  const button = screen.getByRole("button", { name: "Scheduled tasks" });
+  await expect.element(button).toBeVisible();
+  const buttonElement = button.element() as HTMLButtonElement;
+  expect(buttonElement.closest('[data-slot="sidebar-footer"]')).not.toBeNull();
 
-  await userEvent.click(link);
+  await userEvent.click(button);
   await vi.waitFor(() =>
     expect(screen.router!.state.location.pathname).toBe("/settings/scheduled-tasks"),
   );
-  await expect.element(link).toHaveAttribute("data-active", "true");
-  await expect.element(link).toHaveAttribute("aria-current", "page");
+});
+
+it("renders sidebar task step progress bars and shows step details on hover", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <style>{appCss}</style>
+      <SidebarThreadStepProgress
+        steps={[
+          { text: "Inspect code", status: "completed" },
+          { text: "Implement progress bar", status: "running" },
+          { text: "Verify build", status: "failed" },
+          { text: "Ship release", status: "pending" },
+        ]}
+      />
+    </SharedTooltipProvider>,
+  );
+
+  const list = screen.getByRole("list", { name: "Task steps" });
+  await expect.element(list).toBeVisible();
+  const items = [...screen.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
+  expect(items.map((item) => item.dataset.stepStatus)).toEqual([
+    "completed",
+    "running",
+    "failed",
+    "pending",
+  ]);
+
+  await userEvent.hover(items[1]!);
+  await vi.waitFor(() => {
+    const popupText = [...document.querySelectorAll<HTMLElement>('[data-slot="tooltip-popup"]')]
+      .map((element) => element.textContent ?? "")
+      .join(" ");
+    expect(popupText).toContain("Step 2/4 · Running");
+    expect(popupText).toContain("Implement progress bar");
+  });
+
+  await using emptyScreen = await render(
+    <SharedTooltipProvider>
+      <SidebarThreadStepProgress steps={[]} />
+    </SharedTooltipProvider>,
+  );
+  expect(
+    emptyScreen.container.querySelector('[data-testid="sidebar-thread-step-progress"]'),
+  ).toBeNull();
 });

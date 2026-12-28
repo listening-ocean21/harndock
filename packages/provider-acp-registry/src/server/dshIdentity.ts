@@ -199,6 +199,138 @@ export const resolveDshHomeLexical = Effect.fn("dshIdentity.resolveDshHomeLexica
   return path.resolve(resolvedHome);
 });
 
+let cachedWindowsDshPath: string | null | undefined;
+
+async function probeWindowsDshInstallPath(): Promise<string | null> {
+  if (cachedWindowsDshPath !== undefined) return cachedWindowsDshPath;
+  try {
+    const { execFile } = await import("node:child_process");
+    const script = [
+      "$candidates = New-Object System.Collections.Generic.List[string]",
+      "$regPaths = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')",
+      "foreach ($rp in $regPaths) {",
+      "  Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'DeepSeek\\s*Harness' } | ForEach-Object {",
+      "    if ($_.InstallLocation) { $candidates.Add($_.InstallLocation) }",
+      "    if ($_.DisplayIcon) { $p = ($_.DisplayIcon -split ',')[0].Trim('\"'); if ($p) { $candidates.Add((Split-Path $p -Parent)) } }",
+      "  }",
+      "}",
+      "$lnkDirs = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Desktop'))",
+      "$shell = New-Object -ComObject WScript.Shell",
+      "foreach ($d in $lnkDirs) {",
+      "  if ($d -and (Test-Path $d)) {",
+      "    Get-ChildItem -Path $d -Filter '*DeepSeek Harness*.lnk' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {",
+      "      try { $t = $shell.CreateShortcut($_.FullName).TargetPath; if ($t) { $candidates.Add((Split-Path $t -Parent)) } } catch {}",
+      "    }",
+      "  }",
+      "}",
+      "foreach ($root in ($candidates | Select-Object -Unique)) {",
+      "  foreach ($rel in @('resources\\runtime\\cli\\bin\\dsh.cmd','resources\\runtime\\cli\\bin\\dsh.exe','dsh.cmd','dsh.exe')) {",
+      "    $full = Join-Path $root $rel",
+      "    if (Test-Path -LiteralPath $full) { Write-Output $full; exit 0 }",
+      "  }",
+      "}",
+    ].join("\n");
+    const found = await new Promise<string | null>((resolve) => {
+      execFile(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+        { timeout: 3_500, windowsHide: true },
+        (error, stdout) => {
+          if (error) {
+            resolve(null);
+            return;
+          }
+          const line = stdout
+            .split(/\r?\n/u)
+            .map((entry) => entry.trim())
+            .find((entry) => entry.length > 0);
+          resolve(line ?? null);
+        },
+      );
+    });
+    cachedWindowsDshPath = found;
+    return found;
+  } catch {
+    cachedWindowsDshPath = null;
+    return null;
+  }
+}
+
+export const discoverDshExecutable = Effect.fn("dshIdentity.discoverDshExecutable")(
+  function* (input: {
+    readonly environment: NodeJS.ProcessEnv;
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+    readonly platform: NodeJS.Platform;
+    readonly homeDirectory: string;
+  }) {
+    const { environment, fileSystem, path, platform, homeDirectory } = input;
+
+    const staticCandidates: string[] = [];
+    if (platform === "win32") {
+      const localAppData = readEnvironmentValue(environment, "LOCALAPPDATA", platform)?.trim();
+      const programFiles = readEnvironmentValue(environment, "ProgramFiles", platform)?.trim();
+      const programFilesX86 = readEnvironmentValue(
+        environment,
+        "ProgramFiles(x86)",
+        platform,
+      )?.trim();
+      for (const base of [
+        localAppData ? path.join(localAppData, "Programs", "DeepSeek Harness") : null,
+        localAppData ? path.join(localAppData, "DeepSeek Harness") : null,
+        programFiles ? path.join(programFiles, "DeepSeek Harness") : null,
+        programFilesX86 ? path.join(programFilesX86, "DeepSeek Harness") : null,
+      ]) {
+        if (!base) continue;
+        staticCandidates.push(
+          path.join(base, "resources", "runtime", "cli", "bin", "dsh.cmd"),
+          path.join(base, "resources", "runtime", "cli", "bin", "dsh.exe"),
+        );
+      }
+    } else if (platform === "darwin") {
+      staticCandidates.push(
+        "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+        path.join(
+          homeDirectory,
+          "Applications",
+          "DeepSeek Harness.app",
+          "Contents",
+          "Resources",
+          "runtime",
+          "cli",
+          "bin",
+          "dsh",
+        ),
+      );
+    } else {
+      staticCandidates.push(
+        path.join(homeDirectory, ".local", "bin", "dsh"),
+        "/usr/local/bin/dsh",
+        "/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh",
+      );
+    }
+
+    for (const candidate of staticCandidates) {
+      const stat = yield* fileSystem.stat(candidate).pipe(Effect.option);
+      if (Option.isSome(stat) && stat.value.type === "File") {
+        return candidate;
+      }
+    }
+
+    if (platform === "win32") {
+      const discovered = yield* Effect.promise(() => probeWindowsDshInstallPath());
+      if (discovered) {
+        const stat = yield* fileSystem.stat(discovered).pipe(Effect.option);
+        if (Option.isSome(stat) && stat.value.type === "File") {
+          return discovered;
+        }
+      }
+    }
+
+    return undefined;
+  },
+);
+
 export const resolveDshHome = Effect.fn("dshIdentity.resolveDshHome")(function* (
   environment: NodeJS.ProcessEnv,
 ) {

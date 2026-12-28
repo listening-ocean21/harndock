@@ -32,6 +32,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { DeepSeekIcon } from "../Icons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function errorMessage(error: unknown, m: M): string {
@@ -134,6 +135,7 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration?: () => void;
+  readonly onDeepSeekHarnessPreset?: () => void;
 }
 
 export function AcpRegistrySearchStep({
@@ -143,6 +145,7 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  onDeepSeekHarnessPreset,
 }: AcpRegistrySearchStepProps) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -215,6 +218,19 @@ export function AcpRegistrySearchStep({
             variant="outline"
           >
             <T>Local ACP command</T>
+          </Button>
+        ) : null}
+        {onDeepSeekHarnessPreset ? (
+          <Button
+            disabled={preparingId !== null}
+            onClick={onDeepSeekHarnessPreset}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <DeepSeekIcon className="size-3.5 shrink-0" aria-hidden />
+            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+            <span>{"DeepSeek Harness"}</span>
           </Button>
         ) : null}
       </form>

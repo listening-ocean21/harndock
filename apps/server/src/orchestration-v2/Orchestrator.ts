@@ -293,6 +293,15 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  DSH_GATEWAY_FAILURE_TOOL_ITEM_TYPES,
+  DSH_OFFICIAL_ROUTE,
+  dshGatewayFallbackAction,
+  dshGatewayFallbackSelection,
+  dshNewThreadModelSelection,
+  parseDshRouteModel,
+} from "../usage/dshOfficialQuota.ts";
+import { DshOfficialDailySpend } from "../usage/dshOfficialDailySpend.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -2020,6 +2029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const dshOfficialDailySpend = yield* DshOfficialDailySpend;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -5487,6 +5497,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
+      command.type === "thread.model-selection.set" &&
+      command.dshGatewayFallbackOfRunId !== undefined
+    ) {
+      const runId = command.dshGatewayFallbackOfRunId;
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "turnItems", "runtimeRequests"], {
+          turnItemRunId: runId,
+          runtimeRequestStatuses: ["pending"],
+        })
+        .pipe(mapDispatchError(command));
+      const run = records.runs.find((candidate) => candidate.id === runId);
+      const fallbackSelection =
+        run === undefined ? null : dshGatewayFallbackSelection(run.modelSelection);
+      if (
+        dshGatewayFallbackAction({
+          thread,
+          runs: records.runs,
+          turnItems: records.turnItems,
+          runtimeRequests: records.runtimeRequests,
+          runId,
+        }) === null ||
+        fallbackSelection === null ||
+        !modelSelectionsEqual(command.modelSelection, fallbackSelection)
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: thread,
+        });
+        return;
+      }
+    }
+    if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
       isProviderNativeSubagentThread(thread)
@@ -8857,6 +8905,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
+    if (command.dshGatewayFallbackOfRunId !== undefined) {
+      const runId = command.dshGatewayFallbackOfRunId;
+      const { turnItems: toolTurnItems } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["turnItems"], {
+          turnItemRunId: runId,
+          turnItemTypes: [...DSH_GATEWAY_FAILURE_TOOL_ITEM_TYPES],
+        })
+        .pipe(mapDispatchError(command));
+      const run = projection.runs.find((candidate) => candidate.id === runId);
+      const fallbackSelection =
+        run === undefined ? null : dshGatewayFallbackSelection(run.modelSelection);
+      if (
+        dshGatewayFallbackAction({
+          thread: projection.thread,
+          runs: projection.runs,
+          turnItems: [...projection.turnItems, ...toolTurnItems],
+          runtimeRequests: projection.runtimeRequests,
+          runId,
+        }) !== "retry" ||
+        fallbackSelection === null ||
+        command.createdBy !== "agent" ||
+        command.creationSource !== "server" ||
+        command.modelSelection === undefined ||
+        !modelSelectionsEqual(command.modelSelection, fallbackSelection)
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
+    }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
@@ -11903,12 +11988,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+      let modelSelection = command.modelSelection;
+      if (parseDshRouteModel(modelSelection.model)?.route === DSH_OFFICIAL_ROUTE) {
+        const spend = yield* dshOfficialDailySpend;
+        modelSelection = dshNewThreadModelSelection(modelSelection, spend);
+      }
+
+      const targetAdapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: command.modelSelection.instanceId,
+              providerInstanceId: modelSelection.instanceId,
               cause,
             }),
         ),
@@ -11939,8 +12030,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           childThreadId,
           parentNodeId: taskNodeId,
           activeProviderThreadId: null,
-          providerInstanceId: command.modelSelection.instanceId,
-          modelSelection: command.modelSelection,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
           title: taskTitle,
           now,
           createdBy: command.createdBy,
@@ -11958,14 +12049,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin: "app_owned",
         createdBy: command.createdBy,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,
-        model: command.modelSelection.model,
-        modelSelection: command.modelSelection,
+        model: modelSelection.model,
+        modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -12010,7 +12101,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagentId: taskNodeId,
         origin: "app_owned",
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         childThreadId,
         prompt: command.task,
         result: null,
@@ -12021,7 +12112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "thread.created",
         threadId: childThreadId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: childThread,
       });
@@ -12031,7 +12122,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: taskNode,
       });
@@ -12041,7 +12132,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: task,
       });
@@ -12051,7 +12142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: taskTurnItem,
       });
@@ -12066,7 +12157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: childMessageId,
         text: command.task,
         attachments: [],
-        modelSelection: command.modelSelection,
+        modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined
             ? { type: "start_immediately" }
@@ -12101,7 +12192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         basePoint: null,
         sourceProviderInstanceId: parentRun.providerInstanceId,
-        targetProviderInstanceId: command.modelSelection.instanceId,
+        targetProviderInstanceId: modelSelection.instanceId,
         targetRunId: childRun.id,
         status: "consumed",
         resolution: null,
@@ -12115,7 +12206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "context-transfer.created",
         threadId: childThreadId,
         runId: childRun.id,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: spawnTransfer,
       });

@@ -56,13 +56,27 @@ import {
   MoreHorizontalIcon,
   PanelRightIcon,
   PlusIcon,
+  RotateCcwIcon,
   SquareIcon,
+  Trash2Icon,
   UnplugIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { useClientSettings } from "../../hooks/useSettings";
+import { readLocalApi } from "../../localApi";
+import { useEnvironmentScope } from "../../state/session";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -190,6 +204,8 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
 
 function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly label: string | null;
+  readonly icon?: ReactNode;
+  readonly headerAction?: ReactNode;
   readonly rows: ReadonlyArray<Row>;
   readonly expanded: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
@@ -207,39 +223,43 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   return (
     <div>
       {props.label ? (
-        <ThreadDetailsControl
-          aria-expanded={expanded}
-          onClick={() => {
-            const next = !expanded;
-            if (props.onExpandedChange) props.onExpandedChange(next);
-            else setUncontrolledExpanded(next);
-          }}
-        >
-          <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-          <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-            {props.label}
-          </span>
-          {failedCount > 0 ? (
-            <SectionHeaderStatus>
-              <T>
-                <Var>{failedCount}</Var> failed
-              </T>
-            </SectionHeaderStatus>
-          ) : null}
-          {expanded ? null : (
-            <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-              {props.rows.length}
+        <div className="flex items-center gap-1">
+          <ThreadDetailsControl
+            className="min-w-0 flex-1"
+            aria-expanded={expanded}
+            onClick={() => {
+              const next = !expanded;
+              if (props.onExpandedChange) props.onExpandedChange(next);
+              else setUncontrolledExpanded(next);
+            }}
+          >
+            {props.icon ?? <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
+            <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
+              {props.label}
             </span>
-          )}
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-              "transition-transform",
-              !expanded && "-rotate-90",
+            {failedCount > 0 ? (
+              <SectionHeaderStatus>
+                <T>
+                  <Var>{failedCount}</Var> failed
+                </T>
+              </SectionHeaderStatus>
+            ) : null}
+            {expanded ? null : (
+              <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+                {props.rows.length}
+              </span>
             )}
-          />
-        </ThreadDetailsControl>
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+                "transition-transform",
+                !expanded && "-rotate-90",
+              )}
+            />
+          </ThreadDetailsControl>
+          {expanded && props.headerAction ? props.headerAction : null}
+        </div>
       ) : null}
       {expanded ? (
         <ThreadLineageRowList
@@ -813,8 +833,115 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       delegatedFrom !== undefined ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
+  const activeSideChats = sideChats.filter(
+    ({ threadId }) => (graph.nodes.get(threadId)?.thread?.archivedAt ?? null) === null,
+  );
+  const deletedSideChats = sideChats.filter(
+    ({ threadId }) => (graph.nodes.get(threadId)?.thread?.archivedAt ?? null) !== null,
+  );
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const unarchiveSideChat = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
+  const deleteSideChatCommand = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const [pendingRecycleActionId, setPendingRecycleActionId] = useState<string | null>(null);
+  const [emptyingRecycleBin, setEmptyingRecycleBin] = useState(false);
+
+  const restoreDeletedSideChat = async (threadId: ThreadId) => {
+    if (!canOperate || pendingRecycleActionId !== null || emptyingRecycleBin) return;
+    setPendingRecycleActionId(threadId);
+    const result = await unarchiveSideChat({
+      environmentId: props.environmentId,
+      input: { threadId },
+    });
+    setPendingRecycleActionId(null);
+    if (result._tag === "Success") {
+      openSideThreadRow(threadId, "panel");
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not restore the side chat`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+      });
+    }
+  };
+
+  const permanentlyDeleteSideChat = async (threadId: ThreadId, title: string) => {
+    if (!canOperate || pendingRecycleActionId !== null || emptyingRecycleBin) return;
+    if (confirmThreadDelete) {
+      const api = readLocalApi();
+      if (!api) return;
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(
+          [
+            gt`Permanently delete side chat "${{ title }}"?`,
+            gt`This permanently clears its conversation history.`,
+          ].join("\n"),
+          { variant: "destructive" },
+        ),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+    }
+    setPendingRecycleActionId(threadId);
+    const result = await deleteSideChatCommand({
+      environmentId: props.environmentId,
+      input: { threadId },
+    });
+    setPendingRecycleActionId(null);
+    if (result._tag === "Success") {
+      const targetRef = scopeThreadRef(props.environmentId, threadId);
+      releaseComposerDraftUploads(targetRef);
+      useComposerDraftStore.getState().clearDraftThread(targetRef);
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not delete the side chat`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+      });
+    }
+  };
+
+  const emptyDeletedSideChats = async () => {
+    if (!canOperate || deletedSideChats.length === 0 || emptyingRecycleBin) return;
+    if (confirmThreadDelete) {
+      const api = readLocalApi();
+      if (!api) return;
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(
+          [
+            gt`Empty deleted side chats (${{ count: deletedSideChats.length }})?`,
+            gt`This permanently clears their conversation history.`,
+          ].join("\n"),
+          { variant: "destructive" },
+        ),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+    }
+    setEmptyingRecycleBin(true);
+    let failedCount = 0;
+    for (const { threadId } of deletedSideChats) {
+      const result = await deleteSideChatCommand({
+        environmentId: props.environmentId,
+        input: { threadId },
+      });
+      if (result._tag === "Success") {
+        const targetRef = scopeThreadRef(props.environmentId, threadId);
+        releaseComposerDraftUploads(targetRef);
+        useComposerDraftStore.getState().clearDraftThread(targetRef);
+      } else if (!isAtomCommandInterrupted(result)) {
+        failedCount += 1;
+      }
+    }
+    setEmptyingRecycleBin(false);
+    if (failedCount > 0) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not delete some side chats`,
+      });
+    }
+  };
+
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
-  const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
+  const runningSideChats = activeSideChats.filter(({ edge }) => edge.status === "running").length;
 
   if (!lineageVisible && !sideChatsVisible) {
     return null;
@@ -1324,14 +1451,99 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           }
           data-thread-side-chats-panel
         >
-          <ThreadLineageGroup
-            key={`${scopedThreadKey(ref)}:side-chats`}
-            label={null}
-            rows={sideChats}
-            expanded
-          >
-            {(visibleRows) => visibleRows.map(renderRelationshipRow)}
-          </ThreadLineageGroup>
+          {activeSideChats.length > 0 ? (
+            <ThreadLineageGroup
+              key={`${scopedThreadKey(ref)}:side-chats`}
+              label={null}
+              rows={activeSideChats}
+              expanded
+            >
+              {(visibleRows) => visibleRows.map(renderRelationshipRow)}
+            </ThreadLineageGroup>
+          ) : null}
+          {deletedSideChats.length > 0 ? (
+            <ThreadLineageGroup
+              key={`${scopedThreadKey(ref)}:deleted-side-chats`}
+              label={gt`Deleted side chats`}
+              icon={<Trash2Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
+              rows={deletedSideChats}
+              expanded={activeSideChats.length === 0}
+              headerAction={
+                canOperate ? (
+                  <button
+                    type="button"
+                    disabled={emptyingRecycleBin}
+                    onClick={() => void emptyDeletedSideChats()}
+                    className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-destructive disabled:opacity-50"
+                  >
+                    <T>Empty</T>
+                  </button>
+                ) : null
+              }
+            >
+              {(visibleRows) =>
+                visibleRows.map(({ threadId }) => {
+                  const deletedThread = graph.nodes.get(threadId)?.thread;
+                  const deletedTitle = deletedThread?.title || gt`Side chat`;
+                  const busy = pendingRecycleActionId === threadId || emptyingRecycleBin;
+                  return (
+                    <div
+                      key={threadId}
+                      data-testid="deleted-side-chat-row"
+                      className="group flex items-center gap-1 rounded-md pr-1 hover:bg-accent/50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openSideThreadRow(threadId, "panel")}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+                      >
+                        <MessagesSquareIcon className="size-3.5 shrink-0 opacity-60" />
+                        <span className="truncate" dir={textDirection(deletedTitle)}>
+                          {deletedTitle}
+                        </span>
+                      </button>
+                      {canOperate ? (
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <SharedTooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-label={gt`Restore side chat`}
+                                disabled={busy}
+                                onClick={() => void restoreDeletedSideChat(threadId)}
+                                className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+                              >
+                                <RotateCcwIcon className="size-3" />
+                              </button>
+                            }
+                            label={gt`Restore side chat`}
+                            side="top"
+                          />
+                          <SharedTooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-label={gt`Permanently delete side chat`}
+                                disabled={busy}
+                                onClick={() =>
+                                  void permanentlyDeleteSideChat(threadId, deletedTitle)
+                                }
+                                className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-destructive disabled:opacity-50"
+                              >
+                                <Trash2Icon className="size-3" />
+                              </button>
+                            }
+                            label={gt`Permanently delete side chat`}
+                            side="top"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              }
+            </ThreadLineageGroup>
+          ) : null}
         </ThreadDetailsSection>
       ) : null}
     </TooltipProvider>

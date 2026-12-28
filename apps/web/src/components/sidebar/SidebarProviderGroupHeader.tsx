@@ -32,7 +32,7 @@ export const SidebarProviderGroupHeader = memo(function SidebarProviderGroupHead
     <li
       data-testid="sidebar-provider-group"
       data-provider-group={props.providerKey}
-      className="relative mt-2 list-none border-t border-sidebar-border/60 pt-2 first:mt-0 first:border-t-0 first:pt-0"
+      className="relative mt-0.5 list-none border-t border-sidebar-border/60 pt-0.5 first:mt-0 first:border-t-0 first:pt-0"
     >
       <button
         type="button"
@@ -43,12 +43,12 @@ export const SidebarProviderGroupHeader = memo(function SidebarProviderGroupHead
         style={
           accentColor ? ({ "--sidebar-provider-accent": accentColor } as CSSProperties) : undefined
         }
-        className="@container/provider-header group/provider-header relative flex min-h-11 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="@container/provider-header group/provider-header relative flex min-h-7 w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 py-0 text-left outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {accentColor ? (
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-y-2 start-0 w-[3px] rounded-e-full bg-(--sidebar-provider-accent)"
+            className="pointer-events-none absolute inset-y-1 start-0 w-[3px] rounded-e-full bg-(--sidebar-provider-accent)"
           />
         ) : null}
         {props.driverKind ? (

@@ -100,6 +100,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  DSH_OFFICIAL_ROUTE,
+  dshNewThreadModelSelection,
+  parseDshRouteModel,
+} from "../usage/dshOfficialQuota.ts";
+import { DshOfficialDailySpend } from "../usage/dshOfficialDailySpend.ts";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -734,6 +741,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const dshOfficialDailySpend = yield* DshOfficialDailySpend;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -944,19 +952,34 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const result = ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+  const dispatch: ThreadManagementServiceShape["dispatch"] = Effect.fn(
+    "orchestrationV2.threadManagement.dispatch",
+  )(function* (command: OrchestrationV2ServerCommand) {
+    let prepared = command;
+    if (
+      command.type === "thread.create" &&
+      command.importedNativeThread === undefined &&
+      parseDshRouteModel(command.modelSelection.model)?.route === DSH_OFFICIAL_ROUTE &&
+      !(yield* hasAcceptedReceipt(command.commandId))
+    ) {
+      const spend = yield* dshOfficialDailySpend;
+      const modelSelection = dshNewThreadModelSelection(command.modelSelection, spend);
+      if (!modelSelectionsEqual(modelSelection, command.modelSelection)) {
+        prepared = { ...command, modelSelection };
+      }
+    }
+    const result = ensureCommandTranscripts(prepared).pipe(
+      Effect.andThen(assertDispatchTargetEnabled(prepared)),
+      Effect.andThen(orchestrator.dispatch(prepared)),
     );
-    if (!observe || command.type !== "thread.visit" || !command.opened) return result;
-    return result.pipe(
+    if (!observe || prepared.type !== "thread.visit" || !prepared.opened) return yield* result;
+    return yield* result.pipe(
       Effect.map((response) => {
-        if (!response.replayed) observe("open", command.threadId);
+        if (!response.replayed) observe("open", prepared.threadId);
         return response;
       }),
     );
-  };
+  });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,

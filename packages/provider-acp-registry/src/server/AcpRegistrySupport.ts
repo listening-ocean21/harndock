@@ -9,6 +9,7 @@ import {
   type AcpRegistrySearchInput,
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
+  isBareDshCommandName,
 } from "@t3tools/contracts/acpRegistry";
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
@@ -33,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import { discoverDshExecutable } from "./dshIdentity.ts";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -738,7 +740,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     environment: NodeJS.ProcessEnv,
   ) {
     const expanded = expandHomePath(command, homeDirectory);
-    return yield* Effect.promise(async () => executableResolver(expanded, platform, environment));
+    const resolved = yield* Effect.promise(async () =>
+      executableResolver(expanded, platform, environment),
+    );
+    if (resolved !== undefined) return resolved;
+    if (isBareDshCommandName(expanded)) {
+      const discovered = yield* discoverDshExecutable({
+        environment,
+        fileSystem,
+        path,
+        platform,
+        homeDirectory,
+      });
+      if (discovered !== undefined) {
+        return yield* Effect.promise(async () =>
+          executableResolver(discovered, platform, environment),
+        );
+      }
+    }
+    return undefined;
   });
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);

@@ -80,6 +80,7 @@ function rawArchivedThread(input: {
   title: string;
   archivedAt?: string;
   createdAt?: string;
+  scheduledTaskOrigin?: true;
 }): OrchestrationV2ThreadShell {
   return {
     ...makeThreadProjectionFixture().thread,
@@ -99,6 +100,7 @@ function rawArchivedThread(input: {
     visibleItemCount: 0,
     createdAt: DateTime.makeUnsafe(input.createdAt ?? "2026-01-01T00:00:00.000Z"),
     archivedAt: DateTime.makeUnsafe(input.archivedAt ?? "2026-12-20T10:00:00.000Z"),
+    ...(input.scheduledTaskOrigin ? { scheduledTaskOrigin: true as const } : {}),
   };
 }
 
@@ -515,5 +517,41 @@ describe("SidebarArchivedSection", () => {
     expect(screen.container.querySelector('[data-testid="sidebar-project-folder"]')).toBeNull();
     expect(screen.container.querySelector('[data-testid="sidebar-provider-group"]')).toBeNull();
     expect(row.textContent).toContain("Fallback thread");
+  });
+
+  it("shows the automation icon before the archived time only for scheduled threads", async () => {
+    resetState();
+    const projects = [rawProject(alphaId, "T3 Code")];
+    const tree = buildTree({
+      snapshots: [
+        snapshotEntry(projects, [
+          rawArchivedThread({
+            id: "scheduled",
+            instanceId: codex,
+            title: "Scheduled thread",
+            scheduledTaskOrigin: true,
+          }),
+          rawArchivedThread({
+            id: "plain",
+            instanceId: codex,
+            title: "Plain thread",
+          }),
+        ]),
+      ],
+    });
+    await using screen = await render(<SectionHarness tree={tree} />);
+    const row = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="archived:local:${id}"]`);
+    await expect.poll(() => row("scheduled")).not.toBeNull();
+    const icon = row("scheduled")!.querySelector<HTMLElement>(
+      '[data-testid="scheduled-task-indicator"]',
+    );
+    expect(icon).not.toBeNull();
+    const following = [...icon!.parentElement!.childNodes].find((node) => node !== icon);
+    expect(following?.textContent?.trim()).not.toBe("");
+    expect(icon!.compareDocumentPosition(following!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
+      0,
+    );
+    expect(row("plain")!.querySelector('[data-testid="scheduled-task-indicator"]')).toBeNull();
   });
 });

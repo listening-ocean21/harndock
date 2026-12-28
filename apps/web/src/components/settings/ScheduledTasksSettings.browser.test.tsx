@@ -10,7 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTask, ScheduledTaskRecentRun } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -19,7 +19,9 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
-import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { ScheduledTaskRunHistory, ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -382,5 +384,188 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
+  });
+});
+
+describe("ScheduledTaskRunHistory", () => {
+  const baseRunHistoryTask: ScheduledTask = {
+    id: ScheduledTaskId.make("task:run-history"),
+    title: "Nightly triage",
+    prompt: "Triage new issues",
+    enabled: true,
+    schedule: { type: "interval", everyMs: 60_000 },
+    projectId: ProjectId.make("project:run-history"),
+    threadId: null,
+    threadMode: "new_thread",
+    sendMode: "queue",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: "2026-11-01T07:00:00.000Z",
+    updatedAt: "2026-11-01T07:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  };
+
+  const recentRun = (
+    startedAt: string,
+    status: ScheduledTaskRecentRun["status"],
+    error: string | null = null,
+  ): ScheduledTaskRecentRun => ({ startedAt, status, error });
+
+  function renderHistory(inputTask: ScheduledTask, container?: HTMLElement) {
+    return render(
+      <SharedTooltipProvider>
+        <ScheduledTaskRunHistory task={inputTask} timestampFormat="locale" />
+      </SharedTooltipProvider>,
+      container === undefined ? {} : { container },
+    );
+  }
+
+  const tooltipText = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="tooltip-popup"]')]
+      .map((element) => element.textContent ?? "")
+      .join(" ");
+
+  const waitForTooltip = (parts: ReadonlyArray<string>) =>
+    vi.waitFor(() => {
+      const text = tooltipText();
+      for (const part of parts) expect(text).toContain(part);
+    });
+
+  it("renders one item per finished run and nothing for a never-run task", async () => {
+    const succeededAt = "2026-11-01T06:00:00.000Z";
+    const failedAt = "2026-11-01T06:05:00.000Z";
+    await using screen = await renderHistory({
+      ...baseRunHistoryTask,
+      recentRuns: [
+        recentRun(succeededAt, "succeeded"),
+        recentRun(failedAt, "failed", "Project not found."),
+      ],
+    });
+
+    await expect.element(screen.getByRole("list", { name: "Recent runs" })).toBeVisible();
+    const items = screen.container.querySelectorAll<HTMLElement>('[role="listitem"]');
+    expect(items).toHaveLength(2);
+    expect(items[0]?.dataset.runStatus).toBe("succeeded");
+    expect(items[0]?.getAttribute("aria-label")).toBe(
+      `Succeeded at ${formatDateTimeTimestamp(succeededAt, "locale")}`,
+    );
+    expect(items[1]?.dataset.runStatus).toBe("failed");
+    expect(items[1]?.getAttribute("aria-label")).toBe(
+      `Failed at ${formatDateTimeTimestamp(failedAt, "locale")}: Project not found.`,
+    );
+
+    await using emptyScreen = await renderHistory(baseRunHistoryTask);
+    expect(emptyScreen.container.querySelector('[role="list"]')).toBeNull();
+    expect(emptyScreen.container.textContent).toBe("");
+  });
+
+  it("shows time, status and the failure error in the hover tooltip", async () => {
+    const succeededAt = "2026-11-01T06:00:00.000Z";
+    const failedAt = "2026-11-01T06:05:00.000Z";
+    await using screen = await renderHistory({
+      ...baseRunHistoryTask,
+      recentRuns: [
+        recentRun(succeededAt, "succeeded"),
+        recentRun(failedAt, "failed", "Project not found."),
+      ],
+    });
+    const items = [...screen.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
+
+    await userEvent.hover(items[0]!);
+    await waitForTooltip([formatDateTimeTimestamp(succeededAt, "locale"), "Succeeded"]);
+
+    await userEvent.hover(items[1]!);
+    await waitForTooltip(["Failed", "Project not found."]);
+  });
+
+  it("appends a live item for a running or queued run", async () => {
+    const finishedAt = "2026-11-01T06:00:00.000Z";
+    const liveAt = "2026-11-01T07:00:00.000Z";
+    await using running = await renderHistory({
+      ...baseRunHistoryTask,
+      lastRunStatus: "succeeded",
+      lastRunInProgress: true,
+      lastRunAt: liveAt,
+      recentRuns: [recentRun(finishedAt, "succeeded")],
+    });
+    let items = [...running.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
+    expect(items.map((item) => item.dataset.runStatus)).toEqual(["succeeded", "running"]);
+    expect(items[1]?.getAttribute("aria-label")).toBe(
+      `Running at ${formatDateTimeTimestamp(liveAt, "locale")}`,
+    );
+
+    await using queued = await renderHistory({
+      ...baseRunHistoryTask,
+      lastRunStatus: "succeeded",
+      lastRunQueued: true,
+      lastRunAt: liveAt,
+    });
+    items = [...queued.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
+    expect(items.map((item) => item.dataset.runStatus)).toEqual(["queued"]);
+    expect(items[0]?.getAttribute("aria-label")).toBe(
+      `Queued at ${formatDateTimeTimestamp(liveAt, "locale")}`,
+    );
+  });
+
+  it("offers a single tab stop and moves between runs with the arrow keys", async () => {
+    await using screen = await renderHistory({
+      ...baseRunHistoryTask,
+      recentRuns: [
+        recentRun("2026-11-01T06:00:00.000Z", "succeeded"),
+        recentRun("2026-11-01T06:05:00.000Z", "failed", "Project not found."),
+        recentRun("2026-11-01T06:10:00.000Z", "succeeded"),
+      ],
+    });
+    const items = () => [...screen.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
+    expect(items().map((item) => item.tabIndex)).toEqual([-1, -1, 0]);
+
+    await userEvent.tab();
+    expect(document.activeElement).toBe(items()[2]);
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(items()[1]);
+    expect(items().map((item) => item.tabIndex)).toEqual([-1, 0, -1]);
+    await userEvent.keyboard("{Home}");
+    expect(document.activeElement).toBe(items()[0]);
+    await userEvent.keyboard("{End}");
+    expect(document.activeElement).toBe(items()[2]);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(items()[2]);
+
+    await waitForTooltip([
+      "Succeeded",
+      formatDateTimeTimestamp("2026-11-01T06:10:00.000Z", "locale"),
+    ]);
+  });
+
+  it("keeps a full history and a live item inside a narrow row", async () => {
+    const container = document.createElement("div");
+    container.style.width = "140px";
+    const recentRuns = Array.from({ length: 16 }, (_, index) =>
+      recentRun(
+        `2026-11-01T06:${String(index).padStart(2, "0")}:00.000Z`,
+        index % 5 === 0 ? "failed" : "succeeded",
+        index % 5 === 0 ? "x".repeat(200) : null,
+      ),
+    );
+    await using screen = await renderHistory(
+      {
+        ...baseRunHistoryTask,
+        lastRunStatus: "succeeded",
+        lastRunInProgress: true,
+        lastRunAt: "2026-11-01T07:00:00.000Z",
+        recentRuns,
+      },
+      container,
+    );
+    expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(17);
+    expect(screen.container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
   });
 });

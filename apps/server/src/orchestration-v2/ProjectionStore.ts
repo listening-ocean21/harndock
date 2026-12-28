@@ -45,7 +45,11 @@ import {
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  THREAD_SHELL_TASK_STEP_LIMIT,
+  THREAD_SHELL_TASK_STEP_TEXT_MAX_CHARS,
   orchestrationV2RunWorkStartedAt,
+  type OrchestrationV2ShellTaskStep,
+  type OrchestrationV2ShellTaskStepStatus,
   type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
@@ -1881,6 +1885,7 @@ type ShellThreadRow = {
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly handoff_blocked: number;
+  readonly scheduled_task_origin: number;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
   readonly runless_work_status: string | null;
@@ -1900,6 +1905,7 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly latest_todo_list_json: string | null;
 };
 
 type ShellForkRow = {
@@ -2606,6 +2612,7 @@ export function threadShellFromProjection(
     userMessages.find(
       (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
     )?.updatedAt ?? null;
+  const scheduledTaskOrigin = userMessages.some((message) => message.scheduledTaskId !== undefined);
   const latestCompletedRunRequestedAt =
     runs
       .filter((run) => run.status === "completed")
@@ -2659,6 +2666,7 @@ export function threadShellFromProjection(
   const workflowSummary = workflowSummaryFromProjection(projection);
   return {
     ...(workflowSummary === undefined ? {} : { workflowSummary }),
+    ...(scheduledTaskOrigin ? { scheduledTaskOrigin: true as const } : {}),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
@@ -2745,6 +2753,10 @@ export function threadShellFromProjection(
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
+    ...(() => {
+      const latestTaskSteps = latestTaskStepsFromProjection(projection);
+      return latestTaskSteps === undefined ? {} : { latestTaskSteps };
+    })(),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
@@ -2926,6 +2938,7 @@ type ShellThreadState = {
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly handoffBlocked: boolean;
+  readonly scheduledTaskOrigin: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -2936,6 +2949,7 @@ type ShellThreadState = {
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
+  readonly latestTaskSteps?: ReadonlyArray<OrchestrationV2ShellTaskStep> | undefined;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
   readonly workflowSummary?: OrchestrationV2ThreadShell["workflowSummary"];
@@ -2944,6 +2958,117 @@ type ShellThreadState = {
   readonly itemCount: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
 };
+
+const LIVE_TASK_LIST_RUN_STATUSES = new Set<string>([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+function normalizeShellTaskSteps(
+  rawSteps: ReadonlyArray<{ readonly text?: unknown; readonly status?: unknown }>,
+  reporterRunStatus: string | null | undefined,
+  reportedByRunId: string | null | undefined,
+  hasLiveRun: boolean,
+): ReadonlyArray<OrchestrationV2ShellTaskStep> | undefined {
+  const isReporterLive =
+    (reporterRunStatus != null && LIVE_TASK_LIST_RUN_STATUSES.has(reporterRunStatus)) ||
+    (reportedByRunId == null && hasLiveRun);
+  const reporterEndedFailed =
+    !isReporterLive && (reporterRunStatus === "failed" || reporterRunStatus === "interrupted");
+  const steps: Array<OrchestrationV2ShellTaskStep> = [];
+  for (const step of rawSteps) {
+    if (steps.length >= THREAD_SHELL_TASK_STEP_LIMIT) break;
+    if (typeof step.text !== "string") continue;
+    const trimmed = step.text.trim();
+    if (trimmed.length === 0) continue;
+    const text =
+      trimmed.length > THREAD_SHELL_TASK_STEP_TEXT_MAX_CHARS
+        ? trimmed.slice(0, THREAD_SHELL_TASK_STEP_TEXT_MAX_CHARS).trimEnd()
+        : trimmed;
+    let status: OrchestrationV2ShellTaskStepStatus;
+    if (step.status === "completed") {
+      status = "completed";
+    } else if (step.status === "pending") {
+      status = "pending";
+    } else if (step.status === "running") {
+      status = isReporterLive ? "running" : reporterEndedFailed ? "failed" : "pending";
+    } else {
+      continue;
+    }
+    steps.push({ text, status });
+  }
+  return steps.length > 0 ? steps : undefined;
+}
+
+function latestTaskStepsFromProjection(
+  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "runs">,
+): ReadonlyArray<OrchestrationV2ShellTaskStep> | undefined {
+  const runOrdinals = new Map<RunId | null, number>(
+    projection.runs.map((run) => [run.id, run.ordinal]),
+  );
+  let latest: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }> | null = null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded" || plan.steps.length === 0) {
+      continue;
+    }
+    if (
+      latest === null ||
+      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latest.runId) ?? -1)
+    ) {
+      latest = plan;
+    }
+  }
+  if (latest === null) return undefined;
+  const reporterId = latest.reportedByRunId ?? latest.runId;
+  const reporter = projection.runs.find((run) => run.id === reporterId);
+  const hasLiveRun = projection.runs.some((run) => LIVE_TASK_LIST_RUN_STATUSES.has(run.status));
+  return normalizeShellTaskSteps(
+    latest.steps,
+    reporter?.status ?? null,
+    latest.reportedByRunId ?? null,
+    hasLiveRun,
+  );
+}
+
+function latestTaskStepsFromShellRow(
+  row: Pick<ShellThreadRow, "latest_todo_list_json" | "active_run_id" | "activity_run_status">,
+): ReadonlyArray<OrchestrationV2ShellTaskStep> | undefined {
+  if (row.latest_todo_list_json === null) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.latest_todo_list_json);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const record = parsed as {
+    readonly steps?: unknown;
+    readonly reportedByRunId?: unknown;
+    readonly runStatus?: unknown;
+  };
+  let rawSteps: unknown = record.steps;
+  if (typeof rawSteps === "string") {
+    try {
+      rawSteps = JSON.parse(rawSteps);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(rawSteps)) return undefined;
+  const reportedByRunId =
+    typeof record.reportedByRunId === "string" ? record.reportedByRunId : null;
+  const runStatus = typeof record.runStatus === "string" ? record.runStatus : null;
+  const hasLiveRun = row.active_run_id !== null || row.activity_run_status !== null;
+  return normalizeShellTaskSteps(
+    rawSteps as ReadonlyArray<{ readonly text?: unknown; readonly status?: unknown }>,
+    runStatus,
+    reportedByRunId,
+    hasLiveRun,
+  );
+}
 
 function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2ShellThreadStatus {
   switch (status) {
@@ -3021,6 +3146,7 @@ function shellFromState(input: {
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     ...(input.state.handoffBlocked ? { handoffBlocked: true as const } : {}),
+    ...(input.state.scheduledTaskOrigin ? { scheduledTaskOrigin: true as const } : {}),
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -3034,6 +3160,9 @@ function shellFromState(input: {
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
+    ...(input.state.latestTaskSteps === undefined
+      ? {}
+      : { latestTaskSteps: input.state.latestTaskSteps }),
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     ...(input.state.runningSubagentCount > 0 ||
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
@@ -13277,13 +13406,53 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_link_request_payload_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
+              ${
+                awarenessOnly
+                  ? sql`0`
+                  : sql`EXISTS (
+                      SELECT 1
+                      FROM orchestration_v2_projection_messages origin
+                        INDEXED BY orchestration_v2_projection_messages_scheduled_task_idx
+                      WHERE origin.thread_id = t.thread_id
+                        AND origin.role = 'user'
+                        AND json_valid(origin.payload_json)
+                        AND json_extract(origin.payload_json, '$.scheduledTaskId') IS NOT NULL
+                        AND NOT ${isIdleCompactionMessage("origin")}
+                    )`
+              } AS scheduled_task_origin,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              ${
+                awarenessOnly
+                  ? sql`NULL`
+                  : sql`(
+                      SELECT json_object(
+                        'steps', json(json_extract(plan.payload_json, '$.steps')),
+                        'reportedByRunId', json_extract(plan.payload_json, '$.reportedByRunId'),
+                        'runStatus', reporter_run.status
+                      )
+                      FROM orchestration_v2_projection_plans plan
+                      LEFT JOIN orchestration_v2_projection_runs plan_run
+                        ON plan_run.run_id = plan.run_id
+                      LEFT JOIN orchestration_v2_projection_runs reporter_run
+                        ON reporter_run.run_id = COALESCE(
+                          json_extract(plan.payload_json, '$.reportedByRunId'),
+                          plan.run_id
+                        )
+                      WHERE plan.thread_id = t.thread_id
+                        AND plan.kind = 'todo_list'
+                        AND plan.status <> 'superseded'
+                        AND json_valid(plan.payload_json)
+                        AND json_array_length(plan.payload_json, '$.steps') > 0
+                      ORDER BY COALESCE(plan_run.ordinal, -1) DESC, plan.rowid DESC
+                      LIMIT 1
+                    )`
+              } AS latest_todo_list_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -14179,6 +14348,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
           }),
           handoffBlocked: row.handoff_blocked === 1,
+          scheduledTaskOrigin: row.scheduled_task_origin === 1,
           ...shellActivity(row),
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
@@ -14191,6 +14361,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+          ...(() => {
+            const latestTaskSteps = latestTaskStepsFromShellRow(row);
+            return latestTaskSteps === undefined ? {} : { latestTaskSteps };
+          })(),
           pendingBackgroundTasks,
           runningSubagentCount,
           ...(input.workflowSummary === undefined

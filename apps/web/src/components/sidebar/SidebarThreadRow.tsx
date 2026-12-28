@@ -36,6 +36,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type {
+  OrchestrationV2ShellTaskStep,
+  OrchestrationV2ShellTaskStepStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -44,6 +48,7 @@ import {
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
   BotIcon,
+  CalendarClockIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -211,6 +216,85 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
   return props.timestamp === null
     ? null
     : formatCompactRelativeTime(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
+}
+
+export function ScheduledTaskIndicator() {
+  const gt = useGT();
+  return (
+    <span
+      role="img"
+      aria-label={gt`Automation`}
+      data-testid="scheduled-task-indicator"
+      className="inline-flex shrink-0 items-center text-warning-foreground"
+    >
+      <CalendarClockIcon aria-hidden className="size-3.5" />
+    </span>
+  );
+}
+
+const STEP_PROGRESS_BAR_CLASS: Record<OrchestrationV2ShellTaskStepStatus, string> = {
+  completed: "h-2.5 w-[3px] rounded-full bg-success",
+  running: "h-3.5 w-[3px] rounded-full bg-info",
+  failed: "h-3.5 w-[3px] rounded-[1px] bg-destructive",
+  pending: "h-2 w-[3px] rounded-full bg-muted-foreground/30",
+};
+
+const STEP_PROGRESS_STATUS_LABELS = {
+  completed: msg({ context: "task step progress status" })`Completed`,
+  running: msg({ context: "task step progress status" })`Running`,
+  failed: msg({ context: "task step progress status" })`Failed`,
+  pending: msg({ context: "task step progress status" })`Pending`,
+} as const;
+
+export function SidebarThreadStepProgress(props: {
+  readonly steps: ReadonlyArray<OrchestrationV2ShellTaskStep>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  if (props.steps.length === 0) return null;
+  const total = props.steps.length;
+  const seenTextCounts = new Map<string, number>();
+  return (
+    <span
+      role="list"
+      aria-label={gt`Task steps`}
+      data-testid="sidebar-thread-step-progress"
+      className="inline-flex shrink-0 flex-nowrap items-center gap-0.25"
+    >
+      {props.steps.map((step, index) => {
+        const statusLabel = m(STEP_PROGRESS_STATUS_LABELS[step.status]);
+        const stepNumber = index + 1;
+        const occurrence = (seenTextCounts.get(step.text) ?? 0) + 1;
+        seenTextCounts.set(step.text, occurrence);
+        const ariaLabel = gt`Step ${{ current: stepNumber }}/${{ total }} (${{ status: statusLabel }}): ${{ text: step.text }}`;
+        return (
+          <SharedTooltipTrigger
+            key={`${step.text}#${occurrence}`}
+            side="top"
+            render={
+              <span
+                role="listitem"
+                aria-label={ariaLabel}
+                data-step-index={index}
+                data-step-status={step.status}
+                className="inline-flex h-5 w-1.5 shrink-0 cursor-default items-center justify-center rounded-sm"
+              >
+                <span aria-hidden className={STEP_PROGRESS_BAR_CLASS[step.status]} />
+              </span>
+            }
+            label={
+              <span className="block max-w-64 space-y-0.5">
+                <span className="block text-2xs text-muted-foreground">
+                  {gt`Step ${{ current: stepNumber }}/${{ total }} · ${{ status: statusLabel }}`}
+                </span>
+                <span className="block break-words">{step.text}</span>
+              </span>
+            }
+          />
+        );
+      })}
+    </span>
+  );
 }
 
 export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
@@ -610,7 +694,7 @@ export function sidebarCardHeightRem(input: {
   reservesWrappedTitle: boolean;
 }): number {
   return (
-    (16 +
+    (8 +
       20 +
       (input.middleFolds ? 0 : 24) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
@@ -1653,7 +1737,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
-  const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
+  const scheduledTaskIndicator = thread.scheduledTaskOrigin ? <ScheduledTaskIndicator /> : null;
+  const timeWithIndicator = (timestamp: string | null, plainClassName?: string) => {
+    if (timestamp === null) return null;
+    if (!scheduledTaskIndicator) {
+      const relativeTime = <RelativeTimeLabel timestamp={timestamp} />;
+      return plainClassName === undefined ? (
+        relativeTime
+      ) : (
+        <span className={plainClassName}>{relativeTime}</span>
+      );
+    }
+    return (
+      <span className={cn("inline-flex items-center gap-1 text-xs", plainClassName)}>
+        {scheduledTaskIndicator}
+        <RelativeTimeLabel timestamp={timestamp} />
+      </span>
+    );
+  };
   const runningSubagents = thread.runningSubagentCount ?? 0;
   const subagentsLabel = gt`${plural(
     { count: runningSubagents },
@@ -1764,7 +1865,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+            {statusNode ?? timeWithIndicator(resolveThreadActivityTimestamp(thread))}
           </span>
         );
       case "title":
@@ -1987,7 +2088,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span className="absolute inset-y-0 start-0 border-s border-current" />
             )}
             {/* Meets the middle of the title line at any interface font size. */}
-            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+            <span className="absolute start-0 top-0 h-[calc(--spacing(3)+1px)] w-full rounded-es border-s border-b border-current" />
           </span>
         ) : null}
         <ThreadHoverCardTrigger
@@ -2014,8 +2115,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
                 multiline
-                  ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  ? "flex flex-col justify-center px-2.5 py-0.5"
+                  : "flex h-6 items-center gap-2 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
@@ -2030,7 +2131,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={multiline ? "flex h-5 min-w-0 items-center gap-2" : "contents"}>
             {inFolder || props.projectIdentityShownByFolder || !shows("projectIcon") ? null : (
               <span
                 className={cn(
@@ -2067,6 +2168,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {multiline || !shows("issues") ? null : issueBadge}
             {hasWorkflowSummary && thread.workflowSummary ? (
               <SidebarWorkflowInlineToggle threadRef={threadRef} summary={thread.workflowSummary} />
+            ) : null}
+            {thread.latestTaskSteps && thread.latestTaskSteps.length > 0 ? (
+              <SidebarThreadStepProgress steps={thread.latestTaskSteps} />
             ) : null}
             {!multiline && props.nesting === "shelf" && shows("agents") ? (
               <span
@@ -2128,15 +2232,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       {outline ? null : topStatus.label}
                     </span>
                   ) : outline ? null : (
-                    <span className="text-xs">
-                      <RelativeTimeLabel
-                        timestamp={
-                          variantAction === "unsettle"
-                            ? resolveSettledThreadTimestamp(thread)
-                            : resolveThreadActivityTimestamp(thread)
-                        }
-                      />
-                    </span>
+                    timeWithIndicator(
+                      variantAction === "unsettle"
+                        ? resolveSettledThreadTimestamp(thread)
+                        : resolveThreadActivityTimestamp(thread),
+                      "text-xs",
+                    )
                   )}
                 </span>
                 {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
@@ -2289,7 +2390,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            "relative z-10 px-(--sidebar-row-content-inset) py-1",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
@@ -2321,6 +2422,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   summary={thread.workflowSummary}
                 />
               ) : null}
+              {thread.latestTaskSteps && thread.latestTaskSteps.length > 0 ? (
+                <SidebarThreadStepProgress steps={thread.latestTaskSteps} />
+              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination
@@ -2346,11 +2450,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  {statusInSlot && statusNode !== null ? (
-                    statusNode
-                  ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                  ) : null}
+                  {statusInSlot && statusNode !== null
+                    ? statusNode
+                    : timeInStatusSlot
+                      ? timeWithIndicator(resolveThreadActivityTimestamp(thread))
+                      : null}
                 </span>
                 {hasStatusSlotControls ? (
                   <span
@@ -2664,7 +2768,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+            <span className="inline-flex min-w-8 shrink-0 items-center justify-end gap-1 text-right text-xs text-muted-foreground/55 tabular-nums">
+              {thread.scheduledTaskOrigin ? <ScheduledTaskIndicator /> : null}
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

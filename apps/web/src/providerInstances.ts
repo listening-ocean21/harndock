@@ -1,4 +1,5 @@
 import * as Function from "effect/Function";
+import { DSH_ACP_AGENT_ID, isDshLocalAcpCommand } from "@t3tools/contracts/acpRegistry";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -82,11 +83,13 @@ export function deriveProviderInstanceEntries(
     const driverKind = snapshot.driver;
     const defaultId = defaultInstanceIdForDriver(driverKind);
     const isDefault = instanceId === defaultId;
+    const isLocalDsh = driverKind === "acpRegistry" && snapshot.usageLimits?.balance !== undefined;
     return {
       instanceId,
       driverKind,
       displayName: resolveProviderInstanceDisplayName(snapshot),
       accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+      ...(isLocalDsh ? { acpRegistryAgentId: DSH_ACP_AGENT_ID } : {}),
       ...(driverKind === "acpRegistry" && snapshot.iconUrl
         ? { acpRegistryIconUrl: snapshot.iconUrl }
         : {}),
@@ -160,7 +163,13 @@ function applyProviderInstanceBranding(
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
       : null;
   if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
+    return {
+      ...entry,
+      acpRegistryAgentId: isDshLocalAcpCommand(config.commandPath, config.commandArgs)
+        ? DSH_ACP_AGENT_ID
+        : undefined,
+      acpRegistryIconUrl: undefined,
+    };
   }
   const agentId = config?.agentId;
   const iconUrl = config?.registryIconUrl;
