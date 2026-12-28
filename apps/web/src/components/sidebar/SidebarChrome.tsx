@@ -12,7 +12,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { APP_STAGE_LABEL } from "../../branding";
+import { APP_BASE_NAME, APP_STAGE_LABEL } from "../../branding";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { isHomeDraftOpen } from "../../homeDraft";
@@ -132,7 +132,7 @@ export function SidebarBrandWidthProbe({
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
         <SidebarBrandMark
-          brand={resolveSidebarBrand(isElectron, APP_STAGE_LABEL)}
+          brand={resolveSidebarBrand(isElectron, APP_STAGE_LABEL, APP_BASE_NAME)}
           onBackdrop={false}
         />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
@@ -185,18 +185,23 @@ function HistoryNavigationButton({
   );
 }
 
-export function resolveSidebarBrand(isElectron: boolean, stageLabel: string): "vela" | "t3-code" {
-  return isElectron && stageLabel.trim().toLowerCase() === "dev" ? "vela" : "t3-code";
+export function resolveSidebarBrand(
+  isElectron: boolean,
+  stageLabel: string,
+  baseName?: string,
+): "harndock" | "t3-code" {
+  if (baseName && baseName.trim().toLowerCase() === "harndock") return "harndock";
+  return isElectron && stageLabel.trim().toLowerCase() === "dev" ? "harndock" : "t3-code";
 }
 
 function SidebarBrand({ isElectron, onBackdrop }: { isElectron: boolean; onBackdrop: boolean }) {
   const gt = useGT();
   const router = useRouter();
-  const brand = resolveSidebarBrand(isElectron, APP_STAGE_LABEL);
-  const isVela = brand === "vela";
+  const brand = resolveSidebarBrand(isElectron, APP_STAGE_LABEL, APP_BASE_NAME);
+  const isHarndock = brand === "harndock";
   return (
     <Link
-      aria-label={gt`${{ app: isVela ? "Vela" : "T3 Code" }} home`}
+      aria-label={gt`${{ app: isHarndock ? "Harndock" : "T3 Code" }} home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -218,18 +223,18 @@ export function SidebarBrandMark({
   brand,
   onBackdrop,
 }: {
-  brand: "vela" | "t3-code";
+  brand: "harndock" | "t3-code";
   onBackdrop: boolean;
 }) {
-  if (brand === "vela") {
+  if (brand === "harndock") {
     return (
       <span
-        data-sidebar-brand="vela"
+        data-sidebar-brand="harndock"
         className="inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight"
       >
         <span className="truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          {"Vela"}
+          {"Harndock"}
         </span>
       </span>
     );

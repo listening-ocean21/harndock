@@ -63,6 +63,10 @@ jobs:
           T3CODE_DESKTOP_APP_ID: com.t3tools.harndock
           T3CODE_DESKTOP_PRODUCT_NAME: Harndock
           T3CODE_DESKTOP_ARTIFACT_PREFIX: Harndock
+          T3CODE_DESKTOP_AUTHOR: Harndock
+          T3CODE_DESKTOP_HOMEPAGE: https://github.com/${{ github.repository }}
+          T3CODE_DESKTOP_DESCRIPTION: Harndock desktop client for coding agents.
+          T3CODE_DESKTOP_WINDOWS_ICON_ICO: assets/dev/vector-comet-windows.ico
           T3CODE_DESKTOP_USER_DATA_NAME: Harndock
           T3CODE_DESKTOP_PROTOCOL_SCHEME: harndock
           T3CODE_DESKTOP_DEFAULT_HOME_SUBDIR: .t3/desktop-dev

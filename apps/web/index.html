@@ -797,8 +797,11 @@
             </p>
           </div>
           <script>
-            if (document.documentElement.dataset.appStage === "dev") {
-              const displayName = document.documentElement.dataset.appDisplayName || "Vela (Dev)";
+            const appStage = document.documentElement.dataset.appStage;
+            const rawDisplayName = document.documentElement.dataset.appDisplayName;
+            const isCustomBrand = Boolean(rawDisplayName && !/^T3 Code\b/i.test(rawDisplayName));
+            if (appStage === "dev" || isCustomBrand) {
+              const displayName = rawDisplayName || "Harndock (Dev)";
               const brandName = displayName.replace(/\s*\(Dev\)$/, "");
               const bootShellLogo = document.getElementById("boot-shell-logo");
               if (bootShellLogo) {

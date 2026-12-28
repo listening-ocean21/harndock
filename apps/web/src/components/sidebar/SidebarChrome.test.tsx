@@ -4,15 +4,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { SidebarBrandMark, resolveSidebarBrand } from "./SidebarChrome";
 
 describe("SidebarChrome brand", () => {
-  it("uses Vela only for the Electron development build", () => {
-    expect(resolveSidebarBrand(true, "Dev")).toBe("vela");
+  it("uses Harndock for the Electron development build and Harndock baseName", () => {
+    expect(resolveSidebarBrand(true, "Dev")).toBe("harndock");
+    expect(resolveSidebarBrand(true, "Beta", "Harndock")).toBe("harndock");
     expect(resolveSidebarBrand(false, "Dev")).toBe("t3-code");
     expect(resolveSidebarBrand(true, "Beta")).toBe("t3-code");
 
-    const html = renderToStaticMarkup(<SidebarBrandMark brand="vela" onBackdrop={false} />);
+    const html = renderToStaticMarkup(<SidebarBrandMark brand="harndock" onBackdrop={false} />);
 
-    expect(html).toContain('data-sidebar-brand="vela"');
-    expect(html).toContain(">Vela<");
+    expect(html).toContain('data-sidebar-brand="harndock"');
+    expect(html).toContain(">Harndock<");
     expect(html).not.toContain("Vector");
     expect(html).not.toContain("Comet");
     expect(html).not.toContain('aria-label="T3"');

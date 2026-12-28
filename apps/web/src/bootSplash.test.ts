@@ -58,16 +58,21 @@ function runLogoScript(appStage: string, displayName?: string) {
 }
 
 describe("desktop boot splash branding", () => {
-  it("marks the dev stage and applies the Vela splash branding", () => {
-    expect(runBrandingScript("Dev", "Vela (Dev)")).toEqual({
-      title: "Vela (Dev)",
+  it("marks the dev stage and packaged Harndock with custom splash branding", () => {
+    expect(runBrandingScript("Dev", "Harndock (Dev)")).toEqual({
+      title: "Harndock (Dev)",
       appStage: "dev",
-      appDisplayName: "Vela (Dev)",
+      appDisplayName: "Harndock (Dev)",
     });
-    expect(runLogoScript("dev", "Vela (Dev)")).toEqual({
-      logo: { src: "/vector-comet-dev.png", alt: "Vela (Dev)" },
-      cardAriaLabel: "Vela (Dev) splash screen",
-      hint: "This step can take a while with a lot of chat history. Vela opens when it's done.",
+    expect(runLogoScript("dev", "Harndock (Dev)")).toEqual({
+      logo: { src: "/vector-comet-dev.png", alt: "Harndock (Dev)" },
+      cardAriaLabel: "Harndock (Dev) splash screen",
+      hint: "This step can take a while with a lot of chat history. Harndock opens when it's done.",
+    });
+    expect(runLogoScript("beta", "Harndock")).toEqual({
+      logo: { src: "/vector-comet-dev.png", alt: "Harndock" },
+      cardAriaLabel: "Harndock splash screen",
+      hint: "This step can take a while with a lot of chat history. Harndock opens when it's done.",
     });
   });
 

@@ -4037,7 +4037,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  const iconAssets = resolveDesktopBuildIconAssets(appVersion);
+  const windowsIconOverride = yield* Config.String("T3CODE_DESKTOP_WINDOWS_ICON_ICO").pipe(
+    Config.option,
+  );
+  const baseIconAssets = resolveDesktopBuildIconAssets(appVersion);
+  const iconAssets: DesktopBuildIconAssets = Option.isSome(windowsIconOverride)
+    ? { ...baseIconAssets, windowsIconIco: windowsIconOverride.value.trim() }
+    : baseIconAssets;
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -4264,10 +4270,20 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform === "win"
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
-  const packageNameOverride = yield* Config.String("T3CODE_DESKTOP_PACKAGE_NAME").pipe(
-    Config.option,
-  );
-  const stagePackageName = Option.getOrUndefined(packageNameOverride)?.trim() || "t3code";
+  const stageMetaOverrides = yield* Config.all({
+    packageName: Config.String("T3CODE_DESKTOP_PACKAGE_NAME").pipe(Config.option),
+    author: Config.String("T3CODE_DESKTOP_AUTHOR").pipe(Config.option),
+    homepage: Config.String("T3CODE_DESKTOP_HOMEPAGE").pipe(Config.option),
+    description: Config.String("T3CODE_DESKTOP_DESCRIPTION").pipe(Config.option),
+  });
+  const stagePackageName =
+    Option.getOrUndefined(stageMetaOverrides.packageName)?.trim() || "t3code";
+  const stageAuthor = Option.getOrUndefined(stageMetaOverrides.author)?.trim() || "T3 Tools";
+  const stageHomepage =
+    Option.getOrUndefined(stageMetaOverrides.homepage)?.trim() || "https://t3.codes";
+  const stageDescription =
+    Option.getOrUndefined(stageMetaOverrides.description)?.trim() ||
+    "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.";
 
   const stagePackageJson: StagePackageJson = {
     name: stagePackageName,
@@ -4278,11 +4294,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ...(macWebAuthn ? { t3codeWebAuthn: macWebAuthn } : {}),
     private: true,
     packageManager: rootPackageJson.packageManager,
-    description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+    description: stageDescription,
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    homepage: stageHomepage,
+    author: stageAuthor,
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,

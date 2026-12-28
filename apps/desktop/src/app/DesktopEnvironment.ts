@@ -112,12 +112,17 @@ export function resolveDesktopAppBranding(input: {
   const stageLabel = resolveDesktopAppStageLabel(input);
   const configuredProductName =
     typeof __T3CODE_BUILD_PRODUCT_NAME__ === "string" ? __T3CODE_BUILD_PRODUCT_NAME__.trim() : "";
+  if (input.isDevelopment) {
+    return {
+      baseName: "Harndock",
+      stageLabel,
+      displayName: "Harndock (Dev)",
+    };
+  }
   return {
-    baseName: APP_BASE_NAME,
+    baseName: configuredProductName || APP_BASE_NAME,
     stageLabel,
-    displayName: input.isDevelopment
-      ? "Harndock (Dev)"
-      : configuredProductName || `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: configuredProductName || `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

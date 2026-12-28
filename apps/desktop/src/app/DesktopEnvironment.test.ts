@@ -67,7 +67,7 @@ describe("DesktopEnvironment", () => {
         appVersion: "0.0.22",
       }),
       {
-        baseName: "T3 Code",
+        baseName: "Harndock",
         stageLabel: "Dev",
         displayName: "Harndock (Dev)",
       },
