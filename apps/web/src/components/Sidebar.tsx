@@ -214,6 +214,7 @@ import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "..
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
+  groupSidebarThreadsByProject,
   groupSidebarThreadsByProviderAndProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -434,6 +435,9 @@ const SIDEBAR_DEVICE_SCOPE_KEY = "t3code:sidebar:device-scope";
 const SIDEBAR_DEVICE_SCOPE_SCHEMA = Schema.String;
 const SIDEBAR_PROVIDER_SCOPE_KEY = "t3code:sidebar:provider-scope";
 const SIDEBAR_PROVIDER_SCOPE_SCHEMA = Schema.String;
+const SIDEBAR_GROUP_BY_KEY = "t3code:sidebar:group-by";
+const SIDEBAR_GROUP_BY_SCHEMA = Schema.Literals(["project", "provider"]);
+type SidebarGroupBy = "project" | "provider";
 const SIDEBAR_SCROLL_CONTENT_CLASS_NAME =
   "flex min-h-full w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden";
 const SIDEBAR_SHELF_CONTENT_CLASS_NAME =
@@ -565,6 +569,7 @@ function useSidebarThreads(input: {
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   readonly boringSidebarEnabled: boolean;
+  readonly groupBy?: SidebarGroupBy;
   readonly forceExpandedProviderInstanceId?: string | null;
   // Project groups to fold active threads into, in order.
   readonly projectGroups: readonly SidebarProjectSnapshot[];
@@ -755,7 +760,102 @@ function useSidebarThreads(input: {
       };
     });
 
-  const providerGroups = buildProviderGroups(workGroupedTree.providers);
+  const buildProjectRootGroups = (): ReturnType<typeof buildProviderGroups> => {
+    const requestedInstanceId = input.forceExpandedProviderInstanceId ?? null;
+    const knownInstanceIds = new Set<string>([
+      ...workGroupedTree.providers.map((provider) => provider.instanceId),
+      ...settledFullTree.providers.map((provider) => provider.instanceId),
+    ]);
+    const activeInstanceFilter =
+      requestedInstanceId !== null &&
+      knownInstanceIds.size > 1 &&
+      knownInstanceIds.has(requestedInstanceId)
+        ? requestedInstanceId
+        : null;
+    const scopedWorkThreads =
+      activeInstanceFilter === null
+        ? workGroupedThreads
+        : workGroupedThreads.filter(
+            (thread) =>
+              (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
+              activeInstanceFilter,
+          );
+    const groupedProjectFolders = groupSidebarThreadsByProject(
+      projectGroups,
+      scopedWorkThreads,
+      () => false,
+    );
+    const groupedThreadKeys = new Set<string>();
+    const projectRootKey = "project-root";
+    const folders = groupedProjectFolders.map((folder) => {
+      for (const thread of folder.threads) groupedThreadKeys.add(threadShellKey(thread));
+      const folderKey = folder.group.projectKey;
+      const expansionKeys = sidebarFolderExpansionKeys(folder.group);
+      const collapsed = !resolveProjectExpanded(projectExpandedById, expansionKeys);
+      const showAll = !collapsed && showAllFolderKeys.has(folderKey);
+      const tail = collapsed ? EMPTY_THREADS : folder.threads.slice(PROJECT_FOLDER_PREVIEW_COUNT);
+      const hidden = collapsed
+        ? folder.threads
+        : tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+      const listsAll = showAll || hidden.length === 0;
+      const primary = folder.group.memberProjects[0];
+      const environmentId = primary?.environmentId ?? folder.group.environmentId;
+      const projectId = primary?.id ?? folder.group.id;
+      const member = folder.group.memberProjects.find(
+        (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
+      );
+      return {
+        key: folderKey,
+        rowId: sidebarFolderRowId(folderKey),
+        group: folder.group,
+        providerKey: projectRootKey,
+        environmentId,
+        projectId,
+        canNewThread: member !== undefined && isPickableProjectMember(member),
+        collapsed,
+        threads: collapsed
+          ? EMPTY_THREADS
+          : listsAll
+            ? folder.threads
+            : [
+                ...folder.threads.slice(0, PROJECT_FOLDER_PREVIEW_COUNT),
+                ...routeThreadOnly(tail, routeRowThreadKey),
+              ],
+        hiddenThreads: collapsed ? folder.threads : listsAll ? EMPTY_THREADS : hidden,
+        canShowLess: !collapsed && showAll && hidden.length > 0,
+      };
+    });
+    const floatingThreads = scopedWorkThreads.filter(
+      (thread) => !groupedThreadKeys.has(threadShellKey(thread)),
+    );
+    if (folders.length === 0 && floatingThreads.length === 0) return [];
+    const fallbackProvider = workGroupedTree.providers[0];
+    return [
+      {
+        providerKey: projectRootKey,
+        rowId: sidebarProviderGroupRowId(projectRootKey),
+        collapseKey: projectRootKey,
+        environmentId:
+          folders[0]?.environmentId ??
+          floatingThreads[0]?.environmentId ??
+          fallbackProvider?.environmentId ??
+          ("local" as EnvironmentId),
+        instanceId:
+          fallbackProvider?.instanceId ?? ("project-root" as SidebarTreeProvider["instanceId"]),
+        providerEntry: undefined,
+        providerEntries: undefined,
+        collapsed: false,
+        threadCount: scopedWorkThreads.length,
+        folders,
+        floatingThreads,
+      },
+    ];
+  };
+
+  const providerGroups =
+    (input.groupBy ?? "project") === "project"
+      ? buildProjectRootGroups()
+      : buildProviderGroups(workGroupedTree.providers);
   const fullOrderThreads = [
     ...workGroupedTree.providers.flatMap((provider) => [
       ...provider.folders.flatMap((folder) => folder.threads),
@@ -1173,6 +1273,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     SIDEBAR_PROVIDER_SCOPE_KEY,
     "all",
     SIDEBAR_PROVIDER_SCOPE_SCHEMA,
+  );
+  const [sidebarGroupBy, setSidebarGroupBy] = useLocalStorage(
+    SIDEBAR_GROUP_BY_KEY,
+    "project",
+    SIDEBAR_GROUP_BY_SCHEMA,
   );
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const excludedEnvironmentIds = new Set<EnvironmentId>(excludedIds);
@@ -1727,6 +1832,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     departingThreadKey,
     boringSidebarEnabled,
+    groupBy: sidebarGroupBy,
     forceExpandedProviderInstanceId:
       providerScopePreference === "all" ? null : providerScopePreference,
     projectGroups: sidebarProjectGroups,
@@ -2724,7 +2830,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? providerScopePreference
       : "all";
   const visibleProviderGroups =
-    selectedProviderScope === "all"
+    sidebarGroupBy === "project" || selectedProviderScope === "all"
       ? providerGroups
       : providerGroups.filter((provider) => provider.instanceId === selectedProviderScope);
   const visibleSettledThreads =
@@ -4159,6 +4265,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
+                  groupBy={sidebarGroupBy}
+                  onChangeGroupBy={setSidebarGroupBy}
                 />
               }
               onNewThread={handleNewThreadClick}
@@ -4329,6 +4437,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         )}
                         projectDisplayName={threadProjectDisplayName}
                         projectIdentityShownByFolder={projectIdentityShownByFolder}
+                        showProviderInFolder={sidebarGroupBy === "project"}
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
@@ -4609,7 +4718,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     });
                   };
                   const hideWorkProviderHeader =
-                    selectedProviderScope !== "all" && visibleProviderGroups.length === 1;
+                    sidebarGroupBy === "project" ||
+                    (selectedProviderScope !== "all" && visibleProviderGroups.length === 1);
                   for (const provider of visibleProviderGroups) {
                     pushProviderGroup(provider, hideWorkProviderHeader);
                   }

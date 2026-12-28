@@ -128,14 +128,14 @@ function ArchivedThreadRow(props: {
       >
         <ArchiveIcon className="size-3.5" />
       </span>
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
-        {thread.title}
-      </span>
       <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
         <SidebarProviderStack
           thread={thread}
           providerEntryByInstanceId={props.providerEntryByInstanceId}
         />
+      </span>
+      <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
+        {thread.title}
       </span>
       <span className="inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums text-sidebar-muted-foreground">
         {thread.scheduledTaskOrigin ? <ScheduledTaskIndicator /> : null}

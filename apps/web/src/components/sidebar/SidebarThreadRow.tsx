@@ -1015,6 +1015,7 @@ type SidebarThreadRowProps = {
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
   projectIdentityShownByFolder?: boolean | undefined;
+  showProviderInFolder?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -2162,6 +2163,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline && shows("projectIcon") && !props.projectIdentityShownByFolder
               ? projectFavicon
               : null}
+            {((!multiline && props.nesting === "shelf") ||
+              (props.nesting === "folder" && props.showProviderInFolder)) &&
+            shows("agents") ? (
+              <span
+                aria-hidden
+                className="pointer-events-none inline-flex shrink-0 items-center gap-1"
+              >
+                {providerIcon}
+              </span>
+            ) : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2181,14 +2192,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {thread.latestTaskSteps && thread.latestTaskSteps.length > 0 ? (
               <SidebarThreadStepProgress steps={thread.latestTaskSteps} />
-            ) : null}
-            {!multiline && props.nesting === "shelf" && shows("agents") ? (
-              <span
-                aria-hidden
-                className="pointer-events-none inline-flex shrink-0 items-center gap-1"
-              >
-                {providerIcon}
-              </span>
             ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2419,6 +2422,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 LINE_BADGE_ROOM_CLASS_NAME,
               )}
             >
+              {props.nesting === "folder" && props.showProviderInFolder && shows("agents") ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none inline-flex shrink-0 items-center gap-1"
+                >
+                  {providerIcon}
+                </span>
+              ) : null}
               {draftIndicator}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the

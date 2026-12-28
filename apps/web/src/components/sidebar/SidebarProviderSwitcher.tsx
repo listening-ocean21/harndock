@@ -84,7 +84,7 @@ export const SidebarProviderSwitcher = memo(function SidebarProviderSwitcher(pro
             )}
           >
             {provider.driverKind ? (
-              <span className="flex size-4 shrink-0 items-center justify-center">
+              <span className="flex h-4 min-w-4 shrink-0 items-center justify-center">
                 <ProviderInstanceIcon
                   driverKind={provider.driverKind}
                   displayName={provider.displayName}

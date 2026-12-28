@@ -80,6 +80,8 @@ export interface SidebarProjectScopeMenuProps {
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
+  readonly groupBy?: "project" | "provider";
+  readonly onChangeGroupBy?: (next: "project" | "provider") => void;
 }
 
 /**
@@ -102,6 +104,8 @@ export function SidebarProjectScopeMenu({
   onToggleProjectScopeKey,
   onOpenProjectSettings,
   onOpenAddProject,
+  groupBy = "project",
+  onChangeGroupBy,
 }: SidebarProjectScopeMenuProps) {
   const gt = useGT();
   const selected = environments.filter(
@@ -481,6 +485,43 @@ export function SidebarProjectScopeMenu({
             );
           }}
         />
+        {onChangeGroupBy ? (
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5 text-xs">
+            <span className="text-muted-foreground">
+              <T>Group by</T>
+            </span>
+            <div
+              role="group"
+              aria-label={gt`Group by`}
+              className="inline-flex items-center rounded-md border border-border/70 bg-muted/40 p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={groupBy === "project"}
+                onClick={() => onChangeGroupBy("project")}
+                className={
+                  groupBy === "project"
+                    ? "cursor-pointer rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-xs"
+                    : "cursor-pointer rounded-sm px-2 py-0.5 text-2xs font-medium text-muted-foreground hover:text-foreground"
+                }
+              >
+                <T>Project</T>
+              </button>
+              <button
+                type="button"
+                aria-pressed={groupBy === "provider"}
+                onClick={() => onChangeGroupBy("provider")}
+                className={
+                  groupBy === "provider"
+                    ? "cursor-pointer rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-xs"
+                    : "cursor-pointer rounded-sm px-2 py-0.5 text-2xs font-medium text-muted-foreground hover:text-foreground"
+                }
+              >
+                <T>Agent</T>
+              </button>
+            </div>
+          </div>
+        ) : null}
         {showEnvironmentFilter ? (
           <SidebarEnvironmentFilter
             label={environmentLabel}

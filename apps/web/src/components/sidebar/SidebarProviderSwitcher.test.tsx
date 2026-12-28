@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -84,5 +85,23 @@ describe("SidebarProviderSwitcher", () => {
     expect(html).not.toContain(">Claude<");
     expect(html).toContain('aria-label="Codex (7)"');
     expect(html).toContain('aria-label="Cursor (1)"');
+  });
+
+  it("allows the provider icon wrapper to expand for inline instance badges", () => {
+    const html = renderToStaticMarkup(
+      <SidebarProviderSwitcher
+        providers={[
+          { ...CODEX, driverKind: ProviderDriverKind.make("codex"), showBadge: true },
+          { ...CLAUDE, driverKind: ProviderDriverKind.make("claudeAgent"), showBadge: false },
+          { ...GEMINI, driverKind: ProviderDriverKind.make("antigravity"), showBadge: true },
+          { ...CURSOR, driverKind: ProviderDriverKind.make("antigravity"), showBadge: true },
+        ]}
+        selectedScope="all"
+        onSelectScope={() => {}}
+      />,
+    );
+
+    expect(html).toContain("flex h-4 min-w-4 shrink-0 items-center justify-center");
+    expect(html).not.toContain("flex size-4 shrink-0 items-center justify-center");
   });
 });
