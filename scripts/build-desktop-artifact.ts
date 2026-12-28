@@ -4261,8 +4261,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform === "win"
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
+  const packageNameOverride = yield* Config.String("T3CODE_DESKTOP_PACKAGE_NAME").pipe(
+    Config.option,
+  );
+  const stagePackageName = Option.getOrUndefined(packageNameOverride)?.trim() || "t3code";
+
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    name: stagePackageName,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

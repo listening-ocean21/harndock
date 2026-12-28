@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+
+declare const __T3CODE_BUILD_USER_DATA_NAME__: string | undefined;
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
@@ -42,6 +44,13 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const path = yield* Path.Path;
     if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
       return path.resolve(input.userDataDirectoryOverride);
+    }
+    const configuredUserDataName =
+      typeof __T3CODE_BUILD_USER_DATA_NAME__ === "string"
+        ? __T3CODE_BUILD_USER_DATA_NAME__.trim()
+        : "";
+    if (!input.isDevelopment && configuredUserDataName.length > 0) {
+      return path.join(input.appDataDirectory, configuredUserDataName);
     }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }

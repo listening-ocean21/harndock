@@ -59,9 +59,12 @@ jobs:
       - name: Build Windows x64 desktop installer
         shell: bash
         env:
+          T3CODE_DESKTOP_PACKAGE_NAME: t3code-custom
           T3CODE_DESKTOP_APP_ID: com.t3tools.t3code.custom
           T3CODE_DESKTOP_PRODUCT_NAME: T3 Code (Custom)
+          T3CODE_DESKTOP_USER_DATA_NAME: t3code-custom
           T3CODE_DESKTOP_DEFAULT_HOME_SUBDIR: .t3/desktop-dev
+          T3CODE_DESKTOP_DEFAULT_PORT: "13773"
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
           T3CODE_DESKTOP_ALLOW_UNSIGNED_UPDATES: "1"
           T3CODE_DESKTOP_WINDOWS_FILE_LIMIT: "1000"
