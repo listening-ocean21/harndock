@@ -4466,10 +4466,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   if (options.platform === "win") {
     const productName = yield* resolveEffectiveDesktopProductName(appVersion);
+    const fileLimitOverride = yield* Config.Int("T3CODE_DESKTOP_WINDOWS_FILE_LIMIT").pipe(
+      Config.option,
+    );
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${productName}.exe`,
       targetArch: options.arch,
+      ...(Option.isSome(fileLimitOverride) ? { fileLimit: fileLimitOverride.value } : {}),
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
