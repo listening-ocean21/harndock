@@ -207,17 +207,14 @@ export const make = Effect.gen(function* () {
 
   // Clerk registers the scheme against the bare electron binary; in Windows development that
   // starts the stock Electron app, so point it at the dev launcher carrying the dev env and entry.
+  const protocolScheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);
   const protocolLauncher = env.T3CODE_DESKTOP_PROTOCOL_LAUNCHER?.trim();
-  if (
-    environment.platform === "win32" &&
-    environment.isDevelopment &&
-    protocolLauncher &&
-    electronApp.setAsDefaultProtocolClient
-  ) {
-    yield* electronApp.setAsDefaultProtocolClient(
-      ElectronProtocol.getDesktopScheme(environment.isDevelopment),
-      protocolLauncher,
-    );
+  if (environment.platform === "win32" && electronApp.setAsDefaultProtocolClient) {
+    if (environment.isDevelopment && protocolLauncher) {
+      yield* electronApp.setAsDefaultProtocolClient(protocolScheme, protocolLauncher);
+    } else if (!environment.isDevelopment && protocolScheme !== "t3code") {
+      yield* electronApp.setAsDefaultProtocolClient(protocolScheme);
+    }
   }
 
   return DesktopClerk.of({
