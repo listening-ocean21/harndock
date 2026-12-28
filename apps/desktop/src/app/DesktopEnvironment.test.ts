@@ -60,7 +60,7 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it("keeps Vela branding scoped to development", () => {
+  it("keeps Harndock branding scoped to development", () => {
     assert.deepEqual(
       DesktopEnvironment.resolveDesktopAppBranding({
         isDevelopment: true,
@@ -69,7 +69,7 @@ describe("DesktopEnvironment", () => {
       {
         baseName: "T3 Code",
         stageLabel: "Dev",
-        displayName: "Vela (Dev)",
+        displayName: "Harndock (Dev)",
       },
     );
     assert.deepEqual(

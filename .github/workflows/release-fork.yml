@@ -59,10 +59,12 @@ jobs:
       - name: Build Windows x64 desktop installer
         shell: bash
         env:
-          T3CODE_DESKTOP_PACKAGE_NAME: t3code-custom
-          T3CODE_DESKTOP_APP_ID: com.t3tools.t3code.custom
-          T3CODE_DESKTOP_PRODUCT_NAME: T3 Code (Custom)
-          T3CODE_DESKTOP_USER_DATA_NAME: t3code-custom
+          T3CODE_DESKTOP_PACKAGE_NAME: harndock
+          T3CODE_DESKTOP_APP_ID: com.t3tools.harndock
+          T3CODE_DESKTOP_PRODUCT_NAME: Harndock
+          T3CODE_DESKTOP_ARTIFACT_PREFIX: Harndock
+          T3CODE_DESKTOP_USER_DATA_NAME: Harndock
+          T3CODE_DESKTOP_PROTOCOL_SCHEME: harndock
           T3CODE_DESKTOP_DEFAULT_HOME_SUBDIR: .t3/desktop-dev
           T3CODE_DESKTOP_DEFAULT_PORT: "13773"
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
@@ -83,7 +85,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: t3code-win-x64-${{ steps.meta.outputs.version }}
+          name: harndock-win-x64-${{ steps.meta.outputs.version }}
           path: |
             release-desktop/*.exe
             release-desktop/*.blockmap
@@ -94,7 +96,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: T3 Code (Custom) v${{ steps.meta.outputs.version }}
+          name: Harndock v${{ steps.meta.outputs.version }}
           generate_release_notes: true
           files: |
             release-desktop/*.exe

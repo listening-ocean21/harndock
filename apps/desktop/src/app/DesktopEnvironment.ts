@@ -89,6 +89,9 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
+declare const __T3CODE_BUILD_PRODUCT_NAME__: string | undefined;
+declare const __T3CODE_BUILD_APP_ID__: string | undefined;
+
 const APP_BASE_NAME = "T3 Code";
 
 function resolveDesktopAppStageLabel(input: {
@@ -107,11 +110,14 @@ export function resolveDesktopAppBranding(input: {
   readonly appVersion: string;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const configuredProductName =
+    typeof __T3CODE_BUILD_PRODUCT_NAME__ === "string" ? __T3CODE_BUILD_PRODUCT_NAME__.trim() : "";
   return {
-    // Keep T3 Code as the internal base name; only the development display identity changes.
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: input.isDevelopment ? "Vela (Dev)" : `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: input.isDevelopment
+      ? "Harndock (Dev)"
+      : configuredProductName || `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 
@@ -237,9 +243,12 @@ const make = Effect.fn("desktop.environment.make")(function* (
     otlpProtocol: config.otlpProtocol,
     branding,
     displayName,
-    appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
-    ),
+    appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () => {
+      if (isDevelopment) return "com.t3tools.t3code.dev";
+      const configuredAppId =
+        typeof __T3CODE_BUILD_APP_ID__ === "string" ? __T3CODE_BUILD_APP_ID__.trim() : "";
+      return configuredAppId || "com.t3tools.t3code";
+    }),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,

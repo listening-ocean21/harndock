@@ -34,6 +34,9 @@ const defaultHomeSubdir = process.env.T3CODE_DESKTOP_DEFAULT_HOME_SUBDIR?.trim()
 const updateRepository = process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ?? "";
 const userDataName = process.env.T3CODE_DESKTOP_USER_DATA_NAME?.trim() ?? "";
 const defaultPort = process.env.T3CODE_DESKTOP_DEFAULT_PORT?.trim() ?? "";
+const buildProductName = process.env.T3CODE_DESKTOP_PRODUCT_NAME?.trim() ?? "";
+const buildAppId = process.env.T3CODE_DESKTOP_APP_ID?.trim() ?? "";
+const buildProtocolScheme = process.env.T3CODE_DESKTOP_PROTOCOL_SCHEME?.trim() ?? "";
 const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
@@ -41,6 +44,9 @@ const publicConfigDefine = {
   __T3CODE_BUILD_UPDATE_REPOSITORY__: JSON.stringify(updateRepository),
   __T3CODE_BUILD_USER_DATA_NAME__: JSON.stringify(userDataName),
   __T3CODE_BUILD_DEFAULT_PORT__: JSON.stringify(defaultPort),
+  __T3CODE_BUILD_PRODUCT_NAME__: JSON.stringify(buildProductName),
+  __T3CODE_BUILD_APP_ID__: JSON.stringify(buildAppId),
+  __T3CODE_BUILD_PROTOCOL_SCHEME__: JSON.stringify(buildProtocolScheme),
 };
 
 // vp pack uses Rolldown directly, without Vite's ?raw loader.

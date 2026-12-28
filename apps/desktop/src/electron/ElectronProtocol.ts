@@ -15,12 +15,19 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
+declare const __T3CODE_BUILD_PROTOCOL_SCHEME__: string | undefined;
+
 export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
 export function getDesktopScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+  if (isDevelopment) return DESKTOP_DEVELOPMENT_SCHEME;
+  const configured =
+    typeof __T3CODE_BUILD_PROTOCOL_SCHEME__ === "string"
+      ? __T3CODE_BUILD_PROTOCOL_SCHEME__.trim()
+      : "";
+  return configured || DESKTOP_PRODUCTION_SCHEME;
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {

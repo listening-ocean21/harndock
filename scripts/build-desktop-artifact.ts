@@ -2969,12 +2969,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const forkOverrides = yield* Config.all({
     appId: Config.String("T3CODE_DESKTOP_APP_ID").pipe(Config.option),
+    artifactPrefix: Config.String("T3CODE_DESKTOP_ARTIFACT_PREFIX").pipe(Config.option),
     allowUnsignedUpdates: Config.String("T3CODE_DESKTOP_ALLOW_UNSIGNED_UPDATES").pipe(
       Config.option,
     ),
   });
   const resolvedAppId = Option.getOrUndefined(forkOverrides.appId)?.trim() || DESKTOP_APP_ID;
   const resolvedProductName = yield* resolveEffectiveDesktopProductName(version);
+  const resolvedArtifactPrefix =
+    Option.getOrUndefined(forkOverrides.artifactPrefix)?.trim() || "T3-Code";
   const allowUnsignedUpdates =
     Option.getOrUndefined(forkOverrides.allowUnsignedUpdates)?.trim() === "1";
 
@@ -2982,7 +2985,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: resolvedAppId,
     productName: resolvedProductName,
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName: `${resolvedArtifactPrefix}-\${version}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
