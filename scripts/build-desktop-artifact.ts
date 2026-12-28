@@ -2960,10 +2960,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
 ) {
+  const forkOverrides = yield* Config.all({
+    appId: Config.String("T3CODE_DESKTOP_APP_ID").pipe(Config.option),
+    productName: Config.String("T3CODE_DESKTOP_PRODUCT_NAME").pipe(Config.option),
+    allowUnsignedUpdates: Config.String("T3CODE_DESKTOP_ALLOW_UNSIGNED_UPDATES").pipe(
+      Config.option,
+    ),
+  });
+  const resolvedAppId = Option.getOrUndefined(forkOverrides.appId)?.trim() || DESKTOP_APP_ID;
+  const resolvedProductName =
+    Option.getOrUndefined(forkOverrides.productName)?.trim() || resolveDesktopProductName(version);
+  const allowUnsignedUpdates =
+    Option.getOrUndefined(forkOverrides.allowUnsignedUpdates)?.trim() === "1";
+
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
+    appId: resolvedAppId,
+    productName: resolvedProductName,
     artifactName: "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
@@ -3171,6 +3184,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       signExts: [".node", ".dll"],
       // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
+      ...(allowUnsignedUpdates && !signed ? { verifyUpdateCodeSignature: false } : {}),
     };
     if (signed && (yield* HostProcess.Platform) === "win32") {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;

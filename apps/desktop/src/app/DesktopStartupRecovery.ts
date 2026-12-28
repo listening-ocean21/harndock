@@ -22,7 +22,13 @@ import * as DesktopState from "./DesktopState.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import recoveryTemplate from "./startupRecovery.html?raw";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+declare const __T3CODE_BUILD_UPDATE_REPOSITORY__: string | undefined;
+
+const RELEASES_URL =
+  typeof __T3CODE_BUILD_UPDATE_REPOSITORY__ === "string" &&
+  __T3CODE_BUILD_UPDATE_REPOSITORY__.trim().length > 0
+    ? `https://github.com/${__T3CODE_BUILD_UPDATE_REPOSITORY__.trim()}/releases`
+    : "https://github.com/pingdotgg/t3code/releases";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 

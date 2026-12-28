@@ -30,9 +30,13 @@ const connectConfig: DesktopBridge["connectConfig"] =
   clerkPublishableKey && clerkJwtTemplate && relayUrl
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
+const defaultHomeSubdir = process.env.T3CODE_DESKTOP_DEFAULT_HOME_SUBDIR?.trim() ?? "";
+const updateRepository = process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ?? "";
 const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+  __T3CODE_BUILD_DEFAULT_HOME_SUBDIR__: JSON.stringify(defaultHomeSubdir),
+  __T3CODE_BUILD_UPDATE_REPOSITORY__: JSON.stringify(updateRepository),
 };
 
 // vp pack uses Rolldown directly, without Vite's ?raw loader.

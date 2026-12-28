@@ -1,5 +1,7 @@
 import * as Option from "effect/Option";
 
+declare const __T3CODE_BUILD_DEFAULT_HOME_SUBDIR__: string | undefined;
+
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
 function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
@@ -15,9 +17,19 @@ export function resolveDesktopBaseDir(input: {
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
-  );
+  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () => {
+    const configuredSubdir =
+      typeof __T3CODE_BUILD_DEFAULT_HOME_SUBDIR__ === "string"
+        ? __T3CODE_BUILD_DEFAULT_HOME_SUBDIR__.trim()
+        : "";
+    if (configuredSubdir.length > 0) {
+      return input.joinPath(
+        input.homeDirectory,
+        ...configuredSubdir.split(/[\\/]+/).filter(Boolean),
+      );
+    }
+    return input.joinPath(input.homeDirectory, ".t3");
+  });
 }
 
 export function resolveDesktopStateDir(input: {
