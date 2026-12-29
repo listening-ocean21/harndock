@@ -16,8 +16,8 @@ import {
 
 export const DSH_OFFICIAL_DAILY_LIMIT_CNY = 50;
 export const DSH_QUOTA_TIME_ZONE = "Asia/Shanghai";
-export const DSH_QUOTA_READ_TIMEOUT = "5 seconds";
 export const DSH_QUOTA_READ_MAX_STALE_MS = 15_000;
+export const DSH_QUOTA_SPEND_MAX_AGE_MS = 60_000;
 /** DeepSeek's CNY and USD price lists price every tier at a fixed 20/3 ratio (for example ¥2/M vs $0.30/M input). */
 export const DSH_USD_TO_CNY = 20 / 3;
 export const DSH_OFFICIAL_ROUTE = "deepseek-official";

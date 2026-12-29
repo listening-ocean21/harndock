@@ -1025,7 +1025,7 @@ const make = Effect.gen(function* () {
       parseDshRouteModel(command.modelSelection.model)?.route === DSH_OFFICIAL_ROUTE &&
       !(yield* hasAcceptedReceipt(command.commandId))
     ) {
-      const spend = yield* dshOfficialDailySpend;
+      const spend = yield* dshOfficialDailySpend.read;
       const modelSelection = dshNewThreadModelSelection(command.modelSelection, spend);
       if (!modelSelectionsEqual(modelSelection, command.modelSelection)) {
         prepared = { ...command, modelSelection };

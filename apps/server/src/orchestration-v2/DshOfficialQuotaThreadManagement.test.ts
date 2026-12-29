@@ -23,7 +23,10 @@ import {
   DSH_OFFICIAL_ROUTE,
   DSH_PERSONAL_ROUTE,
 } from "../usage/dshOfficialQuota.ts";
-import { layerDshOfficialDailySpend } from "../usage/dshOfficialDailySpend.ts";
+import {
+  DshOfficialDailySpend,
+  layerDshOfficialDailySpend,
+} from "../usage/dshOfficialDailySpend.ts";
 
 const dshInstanceId = ProviderInstanceId.make("dsh");
 const nowMs = Date.parse("2026-12-27T04:00:00.000Z");
@@ -164,10 +167,16 @@ const readThreadModelSelection = (command: ReturnType<typeof createCommand>) =>
     return (yield* orchestrator.getThreadProjection(command.threadId)).thread.modelSelection;
   });
 
+const refreshSpend = Effect.gen(function* () {
+  const spend = yield* DshOfficialDailySpend;
+  yield* spend.refresh;
+});
+
 it.effect("rewrites a new official thread to the gateway once today's spend reaches 50 CNY", () => {
   const { layer, reads } = makeLayer({ cny: 50 });
   return Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
+    yield* refreshSpend;
     const selection = yield* readThreadModelSelection(createCommand());
     assert.deepEqual(selection, gatewayModel);
     assert.equal(reads.count, 1);
@@ -179,13 +188,15 @@ it.effect("keeps an official thread when today's spend is below the limit or unk
   const unknown = makeLayer({ cny: 10, status: "partial" });
   return Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
-    const belowSelection = yield* readThreadModelSelection(createCommand()).pipe(
+    const belowSelection = yield* refreshSpend.pipe(
+      Effect.andThen(readThreadModelSelection(createCommand())),
       Effect.provide(below.layer),
     );
     assert.deepEqual(belowSelection, officialModel);
     assert.equal(below.reads.count, 1);
 
-    const unknownSelection = yield* readThreadModelSelection(createCommand()).pipe(
+    const unknownSelection = yield* refreshSpend.pipe(
+      Effect.andThen(readThreadModelSelection(createCommand())),
       Effect.provide(unknown.layer),
     );
     assert.deepEqual(unknownSelection, officialModel);
@@ -197,6 +208,7 @@ it.effect("drops the official reasoning option when it switches to the gateway",
   const { layer } = makeLayer({ cny: 50 });
   return Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
+    yield* refreshSpend;
     const selection = yield* readThreadModelSelection(
       createCommand({
         modelSelection: {
@@ -260,6 +272,7 @@ it.effect("does not re-read spend when an accepted thread.create command is repl
   });
   return Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
+    yield* refreshSpend;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* threads.dispatch(command);

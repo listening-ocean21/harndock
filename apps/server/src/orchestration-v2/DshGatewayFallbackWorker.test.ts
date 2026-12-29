@@ -41,7 +41,10 @@ import {
   DSH_PERSONAL_ROUTE,
   dshQuotaDay,
 } from "../usage/dshOfficialQuota.ts";
-import { layerDshOfficialDailySpend } from "../usage/dshOfficialDailySpend.ts";
+import {
+  DshOfficialDailySpend,
+  layerDshOfficialDailySpend,
+} from "../usage/dshOfficialDailySpend.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as DshGatewayFallbackWorker from "./DshGatewayFallbackWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -140,6 +143,11 @@ function makeLayer(spendCny = 0) {
 }
 
 const now = DateTime.makeUnsafe(Date.parse("2026-12-27T04:00:00.000Z"));
+
+const refreshSpend = Effect.gen(function* () {
+  const spend = yield* DshOfficialDailySpend;
+  yield* spend.refresh;
+});
 
 const failedRun = (
   threadId: ThreadId,
@@ -464,6 +472,7 @@ it.effect("delegated_task.request moves an over-budget official child to the gat
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* refreshSpend;
       yield* seedThread(sink, parentThread, [parentRun]);
 
       const result = yield* orchestrator.dispatch({
@@ -514,6 +523,7 @@ it.effect("delegated_task.request keeps the official child under budget", () =>
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* refreshSpend;
       yield* seedThread(sink, parentThread, [parentRun]);
 
       const result = yield* orchestrator.dispatch({

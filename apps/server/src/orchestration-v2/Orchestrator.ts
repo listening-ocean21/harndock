@@ -12422,7 +12422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       let modelSelection = command.modelSelection;
       if (parseDshRouteModel(modelSelection.model)?.route === DSH_OFFICIAL_ROUTE) {
-        const spend = yield* dshOfficialDailySpend;
+        const spend = yield* dshOfficialDailySpend.read;
         modelSelection = dshNewThreadModelSelection(modelSelection, spend);
       }
 
