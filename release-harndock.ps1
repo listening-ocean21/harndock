@@ -1,6 +1,8 @@
 param(
   [string]$Message = "",
   [string]$Version = "",
+  [ValidateSet("patch", "minor", "major")]
+  [string]$Bump = "patch",
   [string]$GitHubUser = "listening-ocean21",
   [switch]$NoCommit,
   [switch]$DryRun
@@ -23,24 +25,38 @@ if (-not $branch) {
   throw "Detached HEAD is not supported. Please checkout your working branch first."
 }
 
-# 1. Resolve next SemVer tag: v0.<YYYYMMDD>.<seq>
+# 1. Resolve next standard SemVer tag: v<major>.<minor>.<patch> starting at v1.0.0
+#    (major >= 1 ensures electron-updater treats it as newer than legacy v0.YYYYMMDD.N releases).
 if ($Version) {
   $cleanVersion = $Version.Trim().TrimStart("v")
   if ($cleanVersion -notmatch '^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$') {
     throw "Invalid SemVer version: $Version"
   }
 } else {
-  $today = Get-Date -Format "yyyyMMdd"
-  $prefix = "v0.$today."
-  $maxSeq = 0
-  $existingTags = @(git tag -l "${prefix}*")
+  $best = $null
+  $existingTags = @(git tag -l "v*")
   foreach ($t in $existingTags) {
-    if ($t -match "^v0\.$today\.(\d+)$") {
-      $seq = [int]$Matches[1]
-      if ($seq -gt $maxSeq) { $maxSeq = $seq }
+    if ($t -match '^v(\d+)\.(\d+)\.(\d+)$') {
+      $maj = [int]$Matches[1]
+      $min = [int]$Matches[2]
+      $pat = [int]$Matches[3]
+      # Ignore legacy date-based 0.YYYYMMDD.N tags.
+      if ($maj -lt 1) { continue }
+      $candidate = [version]::new($maj, $min, $pat)
+      if ($null -eq $best -or $candidate -gt $best) {
+        $best = $candidate
+      }
     }
   }
-  $cleanVersion = "0.$today.$($maxSeq + 1)"
+  if ($null -eq $best) {
+    $cleanVersion = "1.0.0"
+  } else {
+    switch ($Bump) {
+      "major" { $cleanVersion = "$($best.Major + 1).0.0" }
+      "minor" { $cleanVersion = "$($best.Major).$($best.Minor + 1).0" }
+      default { $cleanVersion = "$($best.Major).$($best.Minor).$($best.Build + 1)" }
+    }
+  }
 }
 $tag = "v$cleanVersion"
 
