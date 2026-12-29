@@ -527,6 +527,24 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
+    id: "thread-auto-classify",
+    title: msg("AI auto-classify threads"),
+    to: "/settings/general",
+    searchTerms: [msg("auto classify category tag ai sidebar")],
+  },
+  {
+    id: "thread-categories",
+    title: msg("Thread categories"),
+    to: "/settings/general",
+    searchTerms: [msg("category categories sidebar organize color rename")],
+  },
+  {
+    id: "thread-tag-presets",
+    title: msg("Tag presets"),
+    to: "/settings/general",
+    searchTerms: [msg("tag tags presets sidebar label")],
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",

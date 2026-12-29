@@ -82,6 +82,27 @@ export interface ThreadTitleGenerationResult {
   declined?: boolean | undefined;
 }
 
+export interface ThreadClassificationCategoryCandidate {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface ThreadClassificationGenerationInput {
+  cwd: string;
+  title: string;
+  message: string;
+  categories: ReadonlyArray<ThreadClassificationCategoryCandidate>;
+  tags: ReadonlyArray<string>;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface ThreadClassificationGenerationResult {
+  categoryId: string | null;
+  tags: ReadonlyArray<string>;
+}
+
 export interface ReviewGuideStackLayer {
   readonly number: number;
   readonly title: string | null;
@@ -141,6 +162,10 @@ export interface ProviderTextGeneration {
   readonly generateThreadTitle: (
     input: ThreadTitleGenerationInput,
   ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
+
+  readonly generateThreadClassification: (
+    input: ThreadClassificationGenerationInput,
+  ) => Effect.Effect<ThreadClassificationGenerationResult, TextGenerationError>;
 
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,

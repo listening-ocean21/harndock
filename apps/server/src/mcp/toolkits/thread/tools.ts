@@ -32,6 +32,7 @@ import {
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
 } from "@t3tools/contracts/threadSearch";
+import { ThreadCategoryId } from "@t3tools/contracts/threadTags";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -106,6 +107,36 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
+
+const ThreadCategoryTool = Tool.make("t3_thread_category", {
+  ...commandTool,
+  description:
+    "Set or clear a thread's category. Omit `threadId` for this thread. `set` requires a `categoryId` that exists in this environment's configured thread categories; `clear` moves the thread back to uncategorized.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    action: Schema.Literals(["set", "clear"]),
+    categoryId: Schema.optional(ThreadCategoryId),
+  }),
+})
+  .annotate(Tool.Title, "Categorize a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
+
+const ThreadTagTool = Tool.make("t3_thread_tag", {
+  ...commandTool,
+  description:
+    "Add or remove a tag on a thread (up to 8 tags per thread). Omit `threadId` for this thread. `add` validates a single-line tag (max 64 chars); `remove` removes an exact stored tag string.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    action: Schema.Literals(["add", "remove"]),
+    tag: Schema.String,
+  }),
+})
+  .annotate(Tool.Title, "Tag a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
 
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
@@ -297,6 +328,8 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,
+  ThreadCategoryTool,
+  ThreadTagTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

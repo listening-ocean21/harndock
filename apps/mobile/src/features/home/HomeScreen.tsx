@@ -3,6 +3,13 @@ import {
   createThreadGroupDestinationsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
+  buildCategoryFacets,
+  matchesCategoryScope,
+  type CategoryFilterScope,
+} from "@t3tools/client-runtime/state/thread-categories";
+import type { ThreadCategory } from "@t3tools/contracts/threadTags";
+import { environmentServerConfigsAtom } from "../../state/server";
+import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
@@ -547,6 +554,71 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
+  const [categoryScopePreference, setCategoryScopePreference] =
+    useState<CategoryFilterScope>("all");
+  const categoriesByEnvironment = useMemo(() => {
+    const map = new Map<EnvironmentId, ReadonlyArray<ThreadCategory>>();
+    for (const [envId, config] of serverConfigsByEnv.entries()) {
+      if (props.selectedEnvironmentId !== null && props.selectedEnvironmentId !== envId) continue;
+      if (config.environment.capabilities.threadCategories === true) {
+        map.set(envId, config.settings.threadCategories);
+      }
+    }
+    return map;
+  }, [serverConfigsByEnv, props.selectedEnvironmentId]);
+  const hasCategorySupport = categoriesByEnvironment.size > 0;
+  const categoryFacets = useMemo(() => {
+    if (!hasCategorySupport) return undefined;
+    const projectRefs = scopedProjectGroup?.projectRefs ?? null;
+    const scopedThreads = props.threads.filter((thread) => {
+      if (thread.archivedAt !== null) return false;
+      if (
+        props.selectedEnvironmentId !== null &&
+        thread.environmentId !== props.selectedEnvironmentId
+      )
+        return false;
+      if (
+        projectRefs !== null &&
+        !projectRefs.some(
+          (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return buildCategoryFacets(scopedThreads, categoriesByEnvironment, environmentLabelsById);
+  }, [
+    hasCategorySupport,
+    props.threads,
+    props.selectedEnvironmentId,
+    scopedProjectGroup,
+    categoriesByEnvironment,
+    environmentLabelsById,
+  ]);
+  const selectedCategoryScope: CategoryFilterScope =
+    !categoryFacets ||
+    categoryScopePreference === "all" ||
+    categoryScopePreference === "none" ||
+    categoryFacets.facets.some((facet) => facet.scopeKey === categoryScopePreference)
+      ? categoryScopePreference
+      : "all";
+  const categoryFilteredThreads = useMemo(
+    () =>
+      props.searchQuery.trim().length > 0 || !hasCategorySupport || selectedCategoryScope === "all"
+        ? props.threads
+        : props.threads.filter((thread) =>
+            matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+          ),
+    [
+      props.searchQuery,
+      props.threads,
+      hasCategorySupport,
+      selectedCategoryScope,
+      categoriesByEnvironment,
+    ],
+  );
   const {
     layout: threadListLayout,
     items: threadListItems,
@@ -554,7 +626,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: props.threads,
+    threads: categoryFilteredThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -1072,6 +1144,9 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          categoryFacets={categoryFacets}
+          selectedCategoryScope={selectedCategoryScope}
+          onCategoryScopeChange={setCategoryScopePreference}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode

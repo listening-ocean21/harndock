@@ -2,7 +2,14 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ThreadCategory, ThreadCategoryColor } from "@t3tools/contracts/threadTags";
+import {
+  buildCategoryFacets,
+  matchesCategoryScope,
+  resolveThreadCategory,
+  type CategoryFilterScope,
+} from "@t3tools/client-runtime/state/thread-categories";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
@@ -103,6 +110,7 @@ import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanst
 import {
   isAtomCommandInterrupted,
   settlePromise,
+  runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -175,7 +183,11 @@ import {
 } from "../state/entities";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import {
+  environmentServerConfigsAtom,
+  primaryServerKeybindingsAtom,
+  serverEnvironment,
+} from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -267,6 +279,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
+import { openThreadTagDialog } from "./threadTagDialogStore";
 import {
   SidebarThreadGroup,
   useSidebarOutlines,
@@ -279,6 +292,8 @@ import {
   type SidebarProviderOption,
   type SidebarProviderScope,
 } from "./sidebar/SidebarProviderSwitcher";
+import { SidebarCategoryFilter } from "./sidebar/SidebarCategoryFilter";
+import { SidebarCategoryGroupHeader } from "./sidebar/SidebarCategoryGroupHeader";
 import { SidebarArchivedSection } from "./sidebar/SidebarArchivedSection";
 import { buildSidebarArchivedTree } from "./sidebar/SidebarArchivedSection.logic";
 import { SidebarShelfHeader } from "./sidebar/SidebarShelfHeader";
@@ -436,8 +451,12 @@ const SIDEBAR_DEVICE_SCOPE_SCHEMA = Schema.String;
 const SIDEBAR_PROVIDER_SCOPE_KEY = "t3code:sidebar:provider-scope";
 const SIDEBAR_PROVIDER_SCOPE_SCHEMA = Schema.String;
 const SIDEBAR_GROUP_BY_KEY = "t3code:sidebar:group-by";
-const SIDEBAR_GROUP_BY_SCHEMA = Schema.Literals(["project", "provider"]);
-type SidebarGroupBy = "project" | "provider";
+const SIDEBAR_GROUP_BY_SCHEMA = Schema.Literals(["project", "provider", "category"]);
+type SidebarGroupBy = "project" | "provider" | "category";
+const SIDEBAR_CATEGORY_SCOPE_KEY = "t3code:sidebar:category-scope";
+const SIDEBAR_CATEGORY_SCOPE_SCHEMA = Schema.String;
+const COLLAPSED_CATEGORY_KEYS = "t3code:sidebar:collapsed-categories";
+const COLLAPSED_CATEGORY_KEYS_SCHEMA = Schema.Array(Schema.String);
 const SIDEBAR_SCROLL_CONTENT_CLASS_NAME =
   "flex min-h-full w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden";
 const SIDEBAR_SHELF_CONTENT_CLASS_NAME =
@@ -853,9 +872,9 @@ function useSidebarThreads(input: {
   };
 
   const providerGroups =
-    (input.groupBy ?? "project") === "project"
-      ? buildProjectRootGroups()
-      : buildProviderGroups(workGroupedTree.providers);
+    (input.groupBy ?? "project") === "provider"
+      ? buildProviderGroups(workGroupedTree.providers)
+      : buildProjectRootGroups();
   const fullOrderThreads = [
     ...workGroupedTree.providers.flatMap((provider) => [
       ...provider.folders.flatMap((folder) => folder.threads),
@@ -910,6 +929,8 @@ function useSidebarThreads(input: {
     settledShelfExpanded,
     toggleSettledShelf: () => setSettledShelfExpanded((current) => !current),
     providerGroups,
+    allWorkThreads: workGroupedThreads,
+    allVisibleSettledThreads: shelves.visibleSettledThreads,
     workGroupedProviders: workGroupedTree.providers,
     settledFullProviders: settledFullTree.providers,
     toggleProviderGroup: (providerKey: string) =>
@@ -1279,6 +1300,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     "project",
     SIDEBAR_GROUP_BY_SCHEMA,
   );
+  const [categoryScopePreference, setCategoryScopePreference] = useLocalStorage(
+    SIDEBAR_CATEGORY_SCOPE_KEY,
+    "all",
+    SIDEBAR_CATEGORY_SCOPE_SCHEMA,
+  );
+  const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useLocalStorage(
+    COLLAPSED_CATEGORY_KEYS,
+    [] as string[],
+    COLLAPSED_CATEGORY_KEYS_SCHEMA,
+  );
+  const environmentServerConfigs = useAtomValue(environmentServerConfigsAtom);
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const excludedEnvironmentIds = new Set<EnvironmentId>(excludedIds);
   if (excludedIds.length === 0 && allEnvironments.length > 1 && deviceScopePreference !== "all") {
@@ -1343,6 +1375,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reportFailure: false,
   });
   const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
+    reportFailure: false,
+  });
+  const setThreadCategory = useOrchestrationCommand(threadEnvironment.setCategory, {
+    reportFailure: false,
+  });
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, {
     reportFailure: false,
   });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -1805,6 +1843,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledShelfExpanded,
     toggleSettledShelf,
     providerGroups,
+    allWorkThreads,
+    allVisibleSettledThreads,
     renderedSettledThreads,
     workGroupedProviders,
     settledFullProviders,
@@ -2829,33 +2869,238 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     providerSwitcherOptions.some((option) => option.instanceId === providerScopePreference)
       ? providerScopePreference
       : "all";
-  const visibleProviderGroups =
-    sidebarGroupBy === "project" || selectedProviderScope === "all"
+  const categoriesByEnvironment = new Map<EnvironmentId, ReadonlyArray<ThreadCategory>>();
+  for (const [envId, config] of environmentServerConfigs.entries()) {
+    if (excludedEnvironmentIds.has(envId)) continue;
+    if (config.environment.capabilities.threadCategories === true) {
+      categoriesByEnvironment.set(envId, config.settings.threadCategories);
+    }
+  }
+  const hasCategorySupport = categoriesByEnvironment.size > 0;
+  const effectiveSidebarGroupBy: SidebarGroupBy =
+    sidebarGroupBy === "category" && !hasCategorySupport ? "project" : sidebarGroupBy;
+  const effectiveProviderScope: SidebarProviderScope =
+    effectiveSidebarGroupBy === "category" ? "all" : selectedProviderScope;
+  const matchesEffectiveProvider = (thread: EnvironmentThreadShell) =>
+    effectiveProviderScope === "all" ||
+    (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
+      effectiveProviderScope;
+  const providerScopedGroups =
+    effectiveSidebarGroupBy !== "provider" || effectiveProviderScope === "all"
       ? providerGroups
-      : providerGroups.filter((provider) => provider.instanceId === selectedProviderScope);
-  const visibleSettledThreads =
-    selectedProviderScope === "all"
+      : providerGroups.filter((provider) => provider.instanceId === effectiveProviderScope);
+  const providerScopedSettledThreads =
+    effectiveProviderScope === "all"
       ? renderedSettledThreads
-      : renderedSettledThreads.filter(
-          (thread) =>
-            (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
-            selectedProviderScope,
+      : renderedSettledThreads.filter(matchesEffectiveProvider);
+  const providerScopedAllWorkThreads =
+    effectiveProviderScope === "all"
+      ? allWorkThreads
+      : allWorkThreads.filter(matchesEffectiveProvider);
+  const providerScopedAllSettledThreads =
+    effectiveProviderScope === "all"
+      ? allVisibleSettledThreads
+      : allVisibleSettledThreads.filter(matchesEffectiveProvider);
+  const categoryFacets = buildCategoryFacets(
+    [...providerScopedAllWorkThreads, ...providerScopedAllSettledThreads],
+    categoriesByEnvironment,
+    environmentLabelById,
+  );
+  const selectedCategoryScope: CategoryFilterScope = !hasCategorySupport
+    ? "all"
+    : categoryScopePreference === "all" ||
+        categoryScopePreference === "none" ||
+        categoryFacets.facets.some((facet) => facet.scopeKey === categoryScopePreference)
+      ? (categoryScopePreference as CategoryFilterScope)
+      : "all";
+  const categoryTargetEnvId: EnvironmentId | null =
+    primaryEnvironmentId !== null && categoriesByEnvironment.has(primaryEnvironmentId)
+      ? primaryEnvironmentId
+      : (categoriesByEnvironment.keys().next().value ?? null);
+  const canCreateSidebarCategory = useEnvironmentScope(categoryTargetEnvId, AuthSettingsWriteScope);
+  const handleCreateCategory = async (input: {
+    readonly name: string;
+    readonly color: ThreadCategoryColor;
+  }): Promise<boolean> => {
+    if (categoryTargetEnvId === null) return false;
+    const res = await runAtomCommand(appAtomRegistry, serverEnvironment.updateThreadCategories, {
+      environmentId: categoryTargetEnvId,
+      input: { type: "add", name: input.name, color: input.color },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to create category`,
+        description: String(squashAtomCommandFailure(res)),
+      });
+      return false;
+    }
+    if (res.value.result === "conflict") {
+      toastManager.add({ type: "error", title: gt`Category already exists` });
+      return false;
+    }
+    return true;
+  };
+  const handleUpdateCategory = async (
+    environmentId: EnvironmentId,
+    input: { readonly id: string; readonly name: string; readonly color: ThreadCategoryColor },
+  ): Promise<boolean> => {
+    const res = await runAtomCommand(appAtomRegistry, serverEnvironment.updateThreadCategories, {
+      environmentId,
+      input: { type: "update", id: input.id, name: input.name, color: input.color },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to update category`,
+        description: String(squashAtomCommandFailure(res)),
+      });
+      return false;
+    }
+    if (res.value.result === "conflict") {
+      toastManager.add({ type: "error", title: gt`Category already exists` });
+      return false;
+    }
+    return true;
+  };
+  const handleDeleteCategory = async (environmentId: EnvironmentId, id: string): Promise<void> => {
+    const res = await runAtomCommand(appAtomRegistry, serverEnvironment.updateThreadCategories, {
+      environmentId,
+      input: { type: "remove", id },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to delete category`,
+        description: String(squashAtomCommandFailure(res)),
+      });
+    }
+  };
+  const toggleCategoryGroup = (collapseKey: string) => {
+    setCollapsedCategoryKeys((current) =>
+      current.includes(collapseKey)
+        ? current.filter((key) => key !== collapseKey)
+        : [...current, collapseKey],
+    );
+  };
+
+  const visibleProviderGroups =
+    selectedCategoryScope === "all"
+      ? providerScopedGroups
+      : providerScopedGroups
+          .map((provider) => {
+            const folders = provider.folders
+              .map((folder) => {
+                const folderThreads = folder.threads.filter((thread) =>
+                  matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+                );
+                const hiddenThreads = folder.hiddenThreads.filter((thread) =>
+                  matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+                );
+                return {
+                  ...folder,
+                  threads: folderThreads,
+                  hiddenThreads,
+                  canShowLess: folder.canShowLess && hiddenThreads.length > 0,
+                };
+              })
+              .filter((folder) => folder.threads.length > 0 || folder.hiddenThreads.length > 0);
+            const floatingThreads = provider.floatingThreads.filter((thread) =>
+              matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+            );
+            const threadCount =
+              folders.reduce(
+                (sum, folder) => sum + folder.threads.length + folder.hiddenThreads.length,
+                0,
+              ) + floatingThreads.length;
+            return { ...provider, folders, floatingThreads, threadCount };
+          })
+          .filter((provider) => provider.folders.length > 0 || provider.floatingThreads.length > 0);
+  const visibleSettledThreads =
+    selectedCategoryScope === "all"
+      ? providerScopedSettledThreads
+      : providerScopedSettledThreads.filter((thread) =>
+          matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
         );
   const visibleSettledCount =
-    selectedProviderScope === "all"
-      ? settledCount
-      : settledFullProviders
-          .filter((provider) => provider.instanceId === selectedProviderScope)
-          .reduce((sum, provider) => sum + provider.threadCount, 0);
+    selectedCategoryScope !== "all"
+      ? providerScopedAllSettledThreads.filter((thread) =>
+          matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+        ).length
+      : effectiveProviderScope === "all"
+        ? settledCount
+        : settledFullProviders
+            .filter((provider) => provider.instanceId === effectiveProviderScope)
+            .reduce((sum, provider) => sum + provider.threadCount, 0);
   const visibleArchivedThreads =
-    selectedProviderScope === "all"
+    effectiveProviderScope === "all"
       ? archivedTree.threads
-      : archivedTree.threads.filter(
-          (thread) =>
-            (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId) ===
-            selectedProviderScope,
-        );
-  const hasGroupedTree = visibleProviderGroups.length > 0;
+      : archivedTree.threads.filter(matchesEffectiveProvider);
+  const categoryBuckets = (() => {
+    if (effectiveSidebarGroupBy !== "category" || !hasCategorySupport) return [];
+    const sortPinnedFirst = (list: readonly EnvironmentThreadShell[]) => {
+      const pinned = list.filter((thread) => thread.pinnedAt != null);
+      const rest = list.filter((thread) => thread.pinnedAt == null);
+      return [...pinned, ...rest];
+    };
+    const scopedWork = providerScopedAllWorkThreads.filter((thread) =>
+      matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+    );
+    const facetsToRender =
+      selectedCategoryScope === "all"
+        ? categoryFacets.facets
+        : selectedCategoryScope === "none"
+          ? []
+          : categoryFacets.facets.filter((facet) => facet.scopeKey === selectedCategoryScope);
+    const buckets: Array<{
+      readonly collapseKey: string;
+      readonly rowId: string;
+      readonly label: string;
+      readonly color?: ThreadCategoryColor;
+      readonly environmentId?: EnvironmentId;
+      readonly category?: ThreadCategory;
+      readonly collapsed: boolean;
+      readonly threads: readonly EnvironmentThreadShell[];
+    }> = facetsToRender.map((facet) => {
+      const bucketThreads = sortPinnedFirst(
+        scopedWork.filter((thread) => {
+          const resolved = resolveThreadCategory(thread, categoriesByEnvironment);
+          return thread.environmentId === facet.environmentId && resolved?.id === facet.category.id;
+        }),
+      );
+      return {
+        collapseKey: facet.scopeKey,
+        rowId: `category:${facet.scopeKey}`,
+        label: facet.displayName,
+        color: facet.category.color,
+        environmentId: facet.environmentId,
+        category: facet.category,
+        collapsed: collapsedCategoryKeys.includes(facet.scopeKey),
+        threads: bucketThreads,
+      };
+    });
+    if (selectedCategoryScope === "all" || selectedCategoryScope === "none") {
+      const uncategorized = sortPinnedFirst(
+        scopedWork.filter(
+          (thread) => resolveThreadCategory(thread, categoriesByEnvironment) === null,
+        ),
+      );
+      if (uncategorized.length > 0 || selectedCategoryScope === "none") {
+        buckets.push({
+          collapseKey: "category:none",
+          rowId: "category:uncategorized",
+          label: gt`Uncategorized`,
+          collapsed: collapsedCategoryKeys.includes("category:none"),
+          threads: uncategorized,
+        });
+      }
+    }
+    return buckets;
+  })();
+  const hasGroupedTree =
+    effectiveSidebarGroupBy === "category" && hasCategorySupport
+      ? categoryBuckets.length > 0
+      : visibleProviderGroups.length > 0;
   const hasSettledContent = visibleSettledCount > 0;
   const hasArchivedContent = visibleArchivedThreads.length > 0;
   const archivedInitialLoading =
@@ -2947,11 +3192,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         });
       }
     };
-    for (const provider of providerGroups) {
-      for (const folder of provider.folders) {
-        pushRows(folder.threads, true, folder.group);
+    if (effectiveSidebarGroupBy === "category" && hasCategorySupport) {
+      for (const bucket of categoryBuckets) {
+        if (!bucket.collapsed) pushRows(bucket.threads, false);
       }
-      pushRows(provider.floatingThreads, !provider.collapsed);
+    } else {
+      for (const provider of visibleProviderGroups) {
+        for (const folder of provider.folders) {
+          pushRows(folder.threads, true, folder.group);
+        }
+        pushRows(provider.floatingThreads, !provider.collapsed);
+      }
     }
     if (settledShelfExpanded) pushRows(visibleSettledThreads, true);
     return items;
@@ -2991,17 +3242,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
   // Only order, section, or draft changes need layout reads and motion.
-  const groupedActiveLayoutKey = providerGroups
-    .map(
-      (provider) =>
-        `${provider.providerKey}:${provider.collapsed}:${provider.threadCount}:${provider.folders
+  const groupedActiveLayoutKey =
+    effectiveSidebarGroupBy === "category" && hasCategorySupport
+      ? categoryBuckets
           .map(
-            (folder) =>
-              `${folder.key}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
+            (bucket) =>
+              `${bucket.collapseKey}:${bucket.collapsed}:${bucket.threads.map(threadShellKey).join(",")}`,
           )
-          .join("|")}:${provider.floatingThreads.map(threadShellKey).join(",")}`,
-    )
-    .join("\n");
+          .join("\n")
+      : visibleProviderGroups
+          .map(
+            (provider) =>
+              `${provider.providerKey}:${provider.collapsed}:${provider.threadCount}:${provider.folders
+                .map(
+                  (folder) =>
+                    `${folder.key}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
+                )
+                .join("|")}:${provider.floatingThreads.map(threadShellKey).join(",")}`,
+          )
+          .join("\n");
   const listMotionLayoutKey = [
     sidebarListItemsKey,
     groupedActiveLayoutKey,
@@ -3803,6 +4062,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const categoriesSupported = appAtomRegistry.get(
+          serverEnvironment.threadCategoriesSupportedAtom(threadRef.environmentId),
+        );
+        const categories = categoriesSupported
+          ? appAtomRegistry.get(serverEnvironment.threadCategoriesAtom(threadRef.environmentId))
+          : [];
+        const tagPresets = categoriesSupported
+          ? appAtomRegistry.get(serverEnvironment.threadTagPresetsAtom(threadRef.environmentId))
+          : [];
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
@@ -3815,6 +4083,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group }
                   : {}),
+                categoriesSupported,
+                categories,
+                currentCategoryId: thread.categoryId ?? null,
+                tagPresets,
+                currentTags: thread.tags ?? [],
                 branch: thread.branch ?? null,
                 isPinned,
                 isSettled,
@@ -3872,6 +4145,59 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   messages,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        if (clicked.value === "category:none" || clicked.value.startsWith("category:")) {
+          const categoryId =
+            clicked.value === "category:none" ? null : clicked.value.slice("category:".length);
+          const result = await setThreadCategory({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              categoryId,
+              expectedCategoryId: thread.categoryId ?? null,
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to update category`,
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+                  gt`An error occurred.`,
+              }),
+            );
+          }
+          return;
+        }
+        if (clicked.value === "tag:new") {
+          openThreadTagDialog(threadRef);
+          return;
+        }
+        if (clicked.value.startsWith("tag-toggle:")) {
+          const rawTag = clicked.value.slice("tag-toggle:".length);
+          const current = thread.tags ?? [];
+          const result = await setThreadTag({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              tag: rawTag,
+              tagged: !current.includes(rawTag),
+              expectedTags: current,
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to update tags`,
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+                  gt`An error occurred.`,
+              }),
+            );
+          }
           return;
         }
         switch (clicked.value) {
@@ -4241,11 +4567,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               selectedScope={selectedDeviceScope}
               onSelectScope={handleSelectDeviceScope}
             />
-            <SidebarProviderSwitcher
-              providers={providerSwitcherOptions}
-              selectedScope={selectedProviderScope}
-              onSelectScope={setProviderScopePreference}
-            />
+            {effectiveSidebarGroupBy !== "category" ? (
+              <SidebarProviderSwitcher
+                providers={providerSwitcherOptions}
+                selectedScope={selectedProviderScope}
+                onSelectScope={setProviderScopePreference}
+              />
+            ) : null}
+            {hasCategorySupport ? (
+              <SidebarCategoryFilter
+                snapshot={categoryFacets}
+                selectedScope={selectedCategoryScope}
+                onSelectScope={setCategoryScopePreference}
+                canCreateCategory={canCreateSidebarCategory}
+                onCreateCategory={handleCreateCategory}
+              />
+            ) : null}
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
@@ -4265,8 +4602,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
-                  groupBy={sidebarGroupBy}
+                  groupBy={effectiveSidebarGroupBy}
                   onChangeGroupBy={setSidebarGroupBy}
+                  showCategoryGroupBy={hasCategorySupport}
                 />
               }
               onNewThread={handleNewThreadClick}
@@ -4437,7 +4775,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         )}
                         projectDisplayName={threadProjectDisplayName}
                         projectIdentityShownByFolder={projectIdentityShownByFolder}
-                        showProviderInFolder={sidebarGroupBy === "project"}
+                        showProviderInFolder={effectiveSidebarGroupBy === "project"}
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
@@ -4717,11 +5055,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       inFolder: false,
                     });
                   };
-                  const hideWorkProviderHeader =
-                    sidebarGroupBy === "project" ||
-                    (selectedProviderScope !== "all" && visibleProviderGroups.length === 1);
-                  for (const provider of visibleProviderGroups) {
-                    pushProviderGroup(provider, hideWorkProviderHeader);
+                  if (effectiveSidebarGroupBy === "category" && hasCategorySupport) {
+                    for (const bucket of categoryBuckets) {
+                      items.push(
+                        <SidebarCategoryGroupHeader
+                          key={bucket.rowId}
+                          rowId={bucket.rowId}
+                          label={bucket.label}
+                          {...(bucket.color ? { color: bucket.color } : {})}
+                          count={bucket.threads.length}
+                          collapsed={bucket.collapsed}
+                          onToggle={() => toggleCategoryGroup(bucket.collapseKey)}
+                          {...(bucket.environmentId ? { environmentId: bucket.environmentId } : {})}
+                          {...(bucket.category ? { category: bucket.category } : {})}
+                          {...(bucket.environmentId
+                            ? {
+                                onUpdateCategory: (input) =>
+                                  handleUpdateCategory(bucket.environmentId!, input),
+                                onDeleteCategory: (id) =>
+                                  handleDeleteCategory(bucket.environmentId!, id),
+                              }
+                            : {})}
+                        />,
+                      );
+                      if (!bucket.collapsed) {
+                        pushThreads(bucket.threads, {
+                          ownerRowId: bucket.rowId,
+                          includeOutlines: false,
+                          inFolder: false,
+                          flat: true,
+                        });
+                      }
+                    }
+                  } else {
+                    const hideWorkProviderHeader =
+                      effectiveSidebarGroupBy === "project" ||
+                      (effectiveProviderScope !== "all" && visibleProviderGroups.length === 1);
+                    for (const provider of visibleProviderGroups) {
+                      pushProviderGroup(provider, hideWorkProviderHeader);
+                    }
                   }
                   items = shelfItems;
                   if (hasSettledContent) {

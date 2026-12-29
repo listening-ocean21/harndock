@@ -130,9 +130,16 @@ import {
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
+import {
+  buildCategoryFacets,
+  matchesCategoryScope,
+  type CategoryFilterScope,
+} from "@t3tools/client-runtime/state/thread-categories";
+import type { ThreadCategory } from "@t3tools/contracts/threadTags";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
+  environmentServerConfigsAtom,
   threadGroupEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
@@ -760,6 +767,64 @@ function ChatsContent() {
     [],
   );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
+  const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
+  const [categoryScopePreference, setCategoryScopePreference] =
+    useState<CategoryFilterScope>("all");
+  const categoriesByEnvironment = useMemo(() => {
+    const map = new Map<EnvironmentId, ReadonlyArray<ThreadCategory>>();
+    for (const [envId, config] of serverConfigsByEnv.entries()) {
+      if (environmentFilter !== "all" && environmentFilter !== envId) continue;
+      if (config.environment.capabilities.threadCategories === true) {
+        map.set(envId, config.settings.threadCategories);
+      }
+    }
+    return map;
+  }, [serverConfigsByEnv, environmentFilter]);
+  const hasCategorySupport = categoriesByEnvironment.size > 0;
+  const categoryFacets = useMemo(() => {
+    if (!hasCategorySupport) return null;
+    const scopedThreads = threads.filter((thread) => {
+      if (thread.archivedAt !== null) return false;
+      if (environmentFilter !== "all" && thread.environmentId !== environmentFilter) return false;
+      if (
+        projectRefs !== null &&
+        !projectRefs.some(
+          (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return buildCategoryFacets(
+      scopedThreads,
+      categoriesByEnvironment,
+      new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
+    );
+  }, [
+    hasCategorySupport,
+    threads,
+    environmentFilter,
+    projectRefs,
+    categoriesByEnvironment,
+    environments,
+  ]);
+  const selectedCategoryScope: CategoryFilterScope =
+    !categoryFacets ||
+    categoryScopePreference === "all" ||
+    categoryScopePreference === "none" ||
+    categoryFacets.facets.some((facet) => facet.scopeKey === categoryScopePreference)
+      ? categoryScopePreference
+      : "all";
+  const categoryFilteredThreads = useMemo(
+    () =>
+      query.length > 0 || !hasCategorySupport || selectedCategoryScope === "all"
+        ? threads
+        : threads.filter((thread) =>
+            matchesCategoryScope(thread, selectedCategoryScope, categoriesByEnvironment),
+          ),
+    [query, threads, hasCategorySupport, selectedCategoryScope, categoriesByEnvironment],
+  );
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
@@ -785,9 +850,33 @@ function ChatsContent() {
         projectFilter,
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),
       ),
+      ...(categoryFacets
+        ? [
+            filterGroup(
+              m(msg({ context: "filter menu heading" })`Category`),
+              [
+                {
+                  value: "all" as CategoryFilterScope,
+                  label: `${m(msg("All categories"))} (${categoryFacets.allCount})`,
+                },
+                {
+                  value: "none" as CategoryFilterScope,
+                  label: `${m(msg("Uncategorized"))} (${categoryFacets.uncategorizedCount})`,
+                },
+                ...categoryFacets.facets.map((facet) => ({
+                  value: facet.scopeKey as CategoryFilterScope,
+                  label: `${facet.displayName} (${facet.count})`,
+                })),
+              ],
+              selectedCategoryScope,
+              (value) => setCategoryScopePreference(value),
+            ),
+          ]
+        : []),
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [
+    categoryFacets,
     environmentFilter,
     filterEnvironments,
     m,
@@ -795,6 +884,7 @@ function ChatsContent() {
     projectFilter,
     projectOptions,
     saveFilters,
+    selectedCategoryScope,
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
@@ -1014,7 +1104,7 @@ function ChatsContent() {
     () =>
       buildThreadListItems({
         pendingOrder,
-        threads,
+        threads: categoryFilteredThreads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
@@ -1039,7 +1129,7 @@ function ChatsContent() {
       }),
     [
       pendingOrder,
-      threads,
+      categoryFilteredThreads,
       environmentFilter,
       projectRefs,
       query,

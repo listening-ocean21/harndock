@@ -147,6 +147,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     ]),
   }),
   Schema.Struct({
+    type: Schema.Literal("thread-classification.generate"),
+    messageId: MessageId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
@@ -164,6 +168,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "attachment.cleanup",
   "thread-content.purge",
   "thread-title.generate",
+  "thread-classification.generate",
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
@@ -177,7 +182,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
-export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
+export const EFFECT_LANES = ["control", "turns", "titles", "classify", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
@@ -194,6 +199,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
+  "thread-classification.generate": "classify",
   "checkpoint.capture": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
   "terminal.cleanup": "housekeeping",
@@ -210,6 +216,7 @@ const EFFECT_TYPES_BY_LANE: Record<
     control: [],
     turns: [],
     titles: [],
+    classify: [],
     housekeeping: [],
   };
   for (const [effectType, lane] of Object.entries(EFFECT_LANE_BY_TYPE) as Array<
@@ -423,6 +430,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
       titles: yield* Queue.dropping<void>(64),
+      classify: yield* Queue.dropping<void>(64),
       housekeeping: yield* Queue.dropping<void>(64),
     } satisfies Record<EffectLane, Queue.Queue<void>>;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
@@ -552,8 +560,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               )
               OR
               (
-                candidate.effect_type != 'thread-title.generate'
-                AND active.effect_type != 'thread-title.generate'
+                candidate.effect_type = 'thread-classification.generate'
+                AND active.effect_type = 'thread-classification.generate'
+              )
+              OR
+              (
+                candidate.effect_type NOT IN ('thread-title.generate', 'thread-classification.generate')
+                AND active.effect_type NOT IN ('thread-title.generate', 'thread-classification.generate')
               )
             )
             -- A conversation-only rewind touches no files, and a capture that commits after it
@@ -611,33 +624,67 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const nowIso = DateTime.formatIso(now);
           yield* Effect.forEach(
             effects,
-            (effect) => sql`
-              INSERT INTO orchestration_v2_effect_outbox (
-                effect_id,
-                command_id,
-                thread_id,
-                effect_type,
-                payload_json,
-                status,
-                attempt_count,
-                available_at,
-                created_at,
-                updated_at
-              )
-              VALUES (
-                ${effect.id},
-                ${effect.commandId},
-                ${effect.threadId},
-                ${effect.request.type},
-                ${encodeRequest(effect.request)},
-                'pending',
-                0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
-                ${nowIso},
-                ${nowIso}
-              )
-              ON CONFLICT(effect_id) DO NOTHING
-            `,
+            (effect) =>
+              effect.request.type === "thread-classification.generate"
+                ? sql`
+                    INSERT INTO orchestration_v2_effect_outbox (
+                      effect_id,
+                      command_id,
+                      thread_id,
+                      effect_type,
+                      payload_json,
+                      status,
+                      attempt_count,
+                      available_at,
+                      created_at,
+                      updated_at
+                    )
+                    SELECT
+                      ${effect.id},
+                      ${effect.commandId},
+                      ${effect.threadId},
+                      ${effect.request.type},
+                      ${encodeRequest(effect.request)},
+                      'pending',
+                      0,
+                      ${DateTime.formatIso(effect.availableAt ?? now)},
+                      ${nowIso},
+                      ${nowIso}
+                    WHERE (
+                      SELECT COUNT(*)
+                      FROM orchestration_v2_effect_outbox
+                      WHERE status IN ('pending', 'running')
+                        AND effect_type = 'thread-classification.generate'
+                    ) < 200
+                    ON CONFLICT(effect_id) DO NOTHING
+                  `
+                : sql`
+                    INSERT INTO orchestration_v2_effect_outbox (
+                      effect_id,
+                      command_id,
+                      thread_id,
+                      effect_type,
+                      payload_json,
+                      status,
+                      attempt_count,
+                      available_at,
+                      created_at,
+                      updated_at
+                    )
+                    VALUES (
+                      ${effect.id},
+                      ${effect.commandId},
+                      ${effect.threadId},
+                      ${effect.request.type},
+                      ${encodeRequest(effect.request)},
+                      'pending',
+                      0,
+                      ${DateTime.formatIso(effect.availableAt ?? now)},
+                      ${nowIso},
+                      ${nowIso}
+                    )
+                    ON CONFLICT(effect_id) DO NOTHING
+                  `,
             { concurrency: 1, discard: true },
           );
           // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.

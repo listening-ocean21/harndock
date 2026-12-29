@@ -11,6 +11,9 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isValidThreadTag, ThreadCategoryId } from "@t3tools/contracts/threadTags";
+
+const isValidThreadCategoryId = Schema.is(ThreadCategoryId);
 import {
   isMovedThreadId,
   sideChatContextThreadId,
@@ -1224,6 +1227,13 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.categoryId && isValidThreadCategoryId(shell.categoryId)
+      ? { categoryId: shell.categoryId }
+      : {}),
+    ...(() => {
+      const cleanTags = (shell.tags ?? []).filter(isValidThreadTag);
+      return cleanTags.length > 0 ? { tags: cleanTags } : {};
+    })(),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
@@ -1437,6 +1447,13 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
+    ...(shell.categoryId && isValidThreadCategoryId(shell.categoryId)
+      ? { categoryId: shell.categoryId }
+      : {}),
+    ...(() => {
+      const cleanTags = (shell.tags ?? []).filter(isValidThreadTag);
+      return cleanTags.length > 0 ? { tags: cleanTags } : {};
+    })(),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),

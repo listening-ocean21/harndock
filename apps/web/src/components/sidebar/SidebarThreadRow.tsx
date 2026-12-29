@@ -3,6 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { ThreadTagChips } from "./ThreadTagChips";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
@@ -2338,6 +2339,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {thread.tags && thread.tags.length > 0 ? (
+            <ThreadTagChips tags={thread.tags} className="mt-1" />
+          ) : null}
         </ThreadHoverCardTrigger>
         <SidebarThreadWorkflows
           inlineTrigger
@@ -2560,6 +2564,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {thread.tags && thread.tags.length > 0 ? (
+            <ThreadTagChips tags={thread.tags} className="mt-1" />
+          ) : null}
         </div>
       </ThreadHoverCardTrigger>
       <SidebarThreadWorkflows
@@ -2794,6 +2801,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
+          {thread.tags && thread.tags.length > 0 ? (
+            <ThreadTagChips tags={thread.tags} className="mt-0.5" />
+          ) : null}
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
               match={{

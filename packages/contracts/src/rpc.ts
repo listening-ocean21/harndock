@@ -459,6 +459,10 @@ import {
   ServerSettingsError,
   ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
+  ThreadCategoriesMutation,
+  ThreadCategoriesMutationResult,
+  ThreadTagPresetsMutation,
+  ThreadTagPresetsMutationResult,
   ListTextGeneratorModelsInput,
   ListTextGeneratorModelsResult,
   TextGeneratorError,
@@ -682,6 +686,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  serverUpdateThreadCategories: "server.updateThreadCategories",
+  serverUpdateThreadTagPresets: "server.updateThreadTagPresets",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1209,6 +1215,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
     settingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   success: ServerSettingsUpdateResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerUpdateThreadCategoriesRpc = Rpc.make(WS_METHODS.serverUpdateThreadCategories, {
+  payload: ThreadCategoriesMutation,
+  success: ThreadCategoriesMutationResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerUpdateThreadTagPresetsRpc = Rpc.make(WS_METHODS.serverUpdateThreadTagPresets, {
+  payload: ThreadTagPresetsMutation,
+  success: ThreadTagPresetsMutationResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -2862,6 +2880,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerUpdateThreadCategoriesRpc,
+  WsServerUpdateThreadTagPresetsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

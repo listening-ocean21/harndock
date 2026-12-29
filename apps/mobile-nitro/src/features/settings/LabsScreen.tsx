@@ -35,6 +35,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
+  | "threadAutoClassifyEnabled"
   | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -73,6 +74,9 @@ export function LabsScreen() {
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
+  );
+  const threadCategories = environments.filter(
+    (entry) => entry.config.environment.capabilities.threadCategories === true,
   );
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
@@ -137,6 +141,25 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="threadGroupsEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {threadCategories.length === 0 ? null : (
+        <GroupedSection
+          key="auto-classify"
+          title={m(msg`Beta: ${{ feature: m(msg("AI auto-classify threads")) }}`)}
+          footer={m(
+            msg(
+              "Automatically assign a category and tags after your first message in a new thread using your configured text generation model (and its fallback provider if unavailable). Turn off at any time.",
+            ),
+          )}
+        >
+          {threadCategories.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="threadAutoClassifyEnabled"
             />
           ))}
         </GroupedSection>

@@ -63,6 +63,9 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { threadTagLabel } from "@t3tools/client-runtime/state/thread-categories";
+import type { ThreadCategory } from "@t3tools/contracts/threadTags";
 import { memo, type ReactNode, useRef } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -80,7 +83,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { environmentThreadShells, threadEnvironment, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -1449,6 +1452,32 @@ function ThreadListRowView(props: ThreadRowData) {
       if (group) joinThreadGroup(thread, group);
       return;
     }
+    if (id === "category:none" || id.startsWith("category:set:")) {
+      const categoryId = id === "category:none" ? null : id.slice("category:set:".length);
+      void runAtomCommand(appAtomRegistry, threadEnvironment.setCategory, {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          categoryId,
+          expectedCategoryId: thread.categoryId ?? null,
+        },
+      });
+      return;
+    }
+    if (id.startsWith("tag:toggle:")) {
+      const rawTag = id.slice("tag:toggle:".length);
+      const current = thread.tags ?? [];
+      void runAtomCommand(appAtomRegistry, threadEnvironment.setTag, {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          tag: rawTag,
+          tagged: !current.includes(rawTag),
+          expectedTags: current,
+        },
+      });
+      return;
+    }
     const selection = resolveThreadListSnoozeMenuSelection({
       event: id,
       displayedPresets,
@@ -1494,6 +1523,9 @@ function ThreadListRowView(props: ThreadRowData) {
     const threadGroups = canGroupThreads
       ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
       : [];
+    const canCategorize = canOperate && config?.environment.capabilities.threadCategories === true;
+    const threadCategories = canCategorize ? (config?.settings.threadCategories ?? []) : [];
+    const threadTagPresets = canCategorize ? (config?.settings.threadTagPresets ?? []) : [];
     const snoozeEntries = showSnoozeMenu("menu", resolveSnoozeMenu(swipeActions));
     const menu = threadRowMenu({
       thread,
@@ -1515,6 +1547,9 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       threadGroups,
+      canCategorize,
+      threadCategories,
+      threadTagPresets,
       resolve: m,
     });
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
@@ -1794,6 +1829,12 @@ function ThreadListRowView(props: ThreadRowData) {
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             />
           )}
+          {thread.tags && thread.tags.length > 0 ? (
+            <Text fontSize={12} color={tone.muted} numberOfLines={1}>
+              {thread.tags.slice(0, 3).map(threadTagLabel).join(" · ")}
+              {thread.tags.length > 3 ? ` +${thread.tags.length - 3}` : ""}
+            </Text>
+          ) : null}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}
@@ -2004,6 +2045,9 @@ function threadRowMenu(input: {
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
+  readonly canCategorize: boolean;
+  readonly threadCategories: ReadonlyArray<ThreadCategory>;
+  readonly threadTagPresets: ReadonlyArray<string>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
   const { thread, context, resolve: m } = input;
@@ -2134,9 +2178,47 @@ function threadRowMenu(input: {
         : []),
     ];
   })();
+  const categoryAndTagMenuItems: RowMenuAction[] = (() => {
+    if (!input.canCategorize) return [];
+    const currentTags = thread.tags ?? [];
+    const tagChoices = [...new Set([...input.threadTagPresets, ...currentTags])];
+    return [
+      {
+        id: "category-menu",
+        title: m(msg("Category")),
+        image: "folder",
+        subactions: [
+          ...input.threadCategories.map((category) => ({
+            id: `category:set:${category.id}`,
+            title: category.name,
+            on: thread.categoryId === category.id,
+          })),
+          {
+            id: "category:none",
+            title: m(msg("Uncategorized")),
+            on: !thread.categoryId,
+          },
+        ],
+      },
+      ...(tagChoices.length > 0
+        ? [
+            {
+              id: "tags-menu",
+              title: m(msg("Tags")),
+              image: "tag",
+              subactions: tagChoices.map((tag) => ({
+                id: `tag:toggle:${tag}`,
+                title: threadTagLabel(tag),
+                on: currentTags.includes(tag),
+              })),
+            },
+          ]
+        : []),
+    ];
+  })();
   const groupsUnderMore = Platform.OS === "ios";
   const organizeBase: RowMenuAction[] = [
-    ...(groupsUnderMore ? [] : groupMenuItems),
+    ...(groupsUnderMore ? [] : [...groupMenuItems, ...categoryAndTagMenuItems]),
     ...(input.canMoveWorkspace
       ? [
           {
@@ -2187,7 +2269,9 @@ function threadRowMenu(input: {
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
   ];
   const shared = {
-    secondary: groupsUnderMore ? [...secondaryMeta, ...groupMenuItems] : secondaryMeta,
+    secondary: groupsUnderMore
+      ? [...secondaryMeta, ...groupMenuItems, ...categoryAndTagMenuItems]
+      : secondaryMeta,
     handOff,
     destructive: [DELETE],
   };

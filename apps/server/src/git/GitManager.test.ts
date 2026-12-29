@@ -319,6 +319,11 @@ function createTextGeneration(
       Effect.succeed({
         title: "Update workflow",
       }),
+    generateThreadClassification: () =>
+      Effect.succeed({
+        categoryId: null,
+        tags: [],
+      }),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
@@ -365,6 +370,17 @@ function createTextGeneration(
           (cause) =>
             new TextGenerationError({
               operation: "generateThreadTitle",
+              detail: "fake text generation failed",
+              ...(cause !== undefined ? { cause } : {}),
+            }),
+        ),
+      ),
+    generateThreadClassification: (input) =>
+      implementation.generateThreadClassification(input).pipe(
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              operation: "generateThreadClassification",
               detail: "fake text generation failed",
               ...(cause !== undefined ? { cause } : {}),
             }),

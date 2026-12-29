@@ -33,6 +33,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildThreadClassificationPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -389,6 +390,31 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
     };
   });
+  const generateThreadClassification: ProviderTextGeneration["generateThreadClassification"] =
+    Effect.fn("MuseTextGeneration.generateThreadClassification")(function* (input) {
+      const generated = yield* runMuseJson({
+        operation: "generateThreadClassification",
+        ...buildThreadClassificationPrompt({
+          title: input.title,
+          message: input.message,
+          categories: input.categories,
+          tags: input.tags,
+        }),
+        modelSelection: input.modelSelection,
+      }).pipe(
+        timeoutResponse({
+          operation: "generateThreadClassification",
+          responseTimeout: input.responseTimeout,
+        }),
+      );
+      return {
+        categoryId:
+          typeof generated.categoryId === "string" && generated.categoryId.trim().length > 0
+            ? generated.categoryId.trim()
+            : null,
+        tags: Array.isArray(generated.tags) ? generated.tags : [],
+      };
+    });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {
       return yield* runMuseJson({
@@ -405,6 +431,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateThreadClassification,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

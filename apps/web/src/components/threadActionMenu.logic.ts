@@ -1,7 +1,9 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadCategory } from "@t3tools/contracts/threadTags";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import { threadTagLabel } from "@t3tools/client-runtime/state/thread-categories";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -23,6 +25,8 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | GroupMenuId
+  | CategoryMenuId
+  | TagMenuId
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -41,6 +45,10 @@ export type ThreadActionMenuId =
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+
+export type CategoryMenuId = "categories" | "category:none" | `category:${string}`;
+
+export type TagMenuId = "tags" | "tag:new" | `tag-toggle:${string}`;
 
 export type DraftActionMenuId =
   | "copy"
@@ -116,6 +124,11 @@ export interface ThreadActionMenuState {
   readonly grouped?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
+  readonly categoriesSupported?: boolean;
+  readonly categories?: ReadonlyArray<ThreadCategory>;
+  readonly currentCategoryId?: string | null;
+  readonly tagPresets?: ReadonlyArray<string>;
+  readonly currentTags?: ReadonlyArray<string>;
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
@@ -366,6 +379,58 @@ function lockForReadOnly(
   });
 }
 
+function buildCategoryAndTagMenuItems(
+  state: Pick<
+    ThreadActionMenuState,
+    "categoriesSupported" | "categories" | "currentCategoryId" | "tagPresets" | "currentTags"
+  >,
+  resolve: MessageResolver,
+  includeIcons: boolean,
+): ReadonlyArray<ContextMenuItem<CategoryMenuId | TagMenuId>> {
+  if (!state.categoriesSupported) return [];
+  const categories = state.categories ?? [];
+  const currentTags = state.currentTags ?? [];
+  const tagChoices = [...new Set([...(state.tagPresets ?? []), ...currentTags])];
+  return [
+    {
+      id: "categories",
+      label: resolve(msg("Category")),
+      ...(includeIcons ? { icon: "folder-kanban" } : {}),
+      children: [
+        ...categories.map((category) => ({
+          id: `category:${category.id}` as const,
+          label: category.name,
+          checked: state.currentCategoryId === category.id,
+        })),
+        {
+          id: "category:none",
+          label: resolve(msg("Uncategorized")),
+          checked: !state.currentCategoryId,
+          separatorBefore: categories.length > 0,
+        },
+      ],
+    },
+    {
+      id: "tags",
+      label: resolve(msg("Tags")),
+      ...(includeIcons ? { icon: "tag" } : {}),
+      children: [
+        ...tagChoices.map((tag) => ({
+          id: `tag-toggle:${tag}` as const,
+          label: threadTagLabel(tag),
+          checked: currentTags.includes(tag),
+        })),
+        {
+          id: "tag:new",
+          label: resolve(msg("New tag…")),
+          ...(includeIcons ? { icon: "plus" } : {}),
+          separatorBefore: tagChoices.length > 0,
+        },
+      ],
+    },
+  ];
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -419,6 +484,7 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...buildCategoryAndTagMenuItems(state, resolve, false),
     ...(state.grouped !== undefined
       ? [
           {
@@ -605,6 +671,7 @@ export function buildThreadActionMenuItems(
     ...(state.grouped !== undefined
       ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
+    ...buildCategoryAndTagMenuItems(state, resolve, true),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

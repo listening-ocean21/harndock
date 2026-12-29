@@ -109,6 +109,13 @@ export function SettingsLabsRouteScreen() {
           }
         />
         <MachineBetaSection
+          title={gt`AI auto-classify threads`}
+          icon="tag"
+          capability="threadCategories"
+          setting="threadAutoClassifyEnabled"
+          description={gt`Automatically assign a category and tags after your first message in a new thread using your configured text generation model (and its fallback provider if unavailable). Turn off at any time.`}
+        />
+        <MachineBetaSection
           title={gt`Fast worktree checkout`}
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
@@ -327,6 +334,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
+  | "threadAutoClassifyEnabled"
   | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
@@ -339,7 +347,11 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups";
+  readonly capability?:
+    | "fastWorktreeCheckout"
+    | "deleteOldToolCalls"
+    | "threadGroups"
+    | "threadCategories";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

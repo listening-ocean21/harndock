@@ -39,6 +39,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as ThreadClassificationService from "./ThreadClassificationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -111,6 +112,7 @@ export const layerExecutor: Layer.Layer<
   | ProviderTurnStartService.ProviderTurnStartServiceV2
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
+  | ThreadClassificationService.ThreadClassificationService
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
@@ -127,6 +129,7 @@ export const layerExecutor: Layer.Layer<
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
+    const threadClassification = yield* ThreadClassificationService.ThreadClassificationService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -769,6 +772,12 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "thread-classification.generate":
+            return threadClassification.execute({
+              threadId: effect.threadId,
+              requestId: effect.commandId,
+              messageId: effect.request.messageId,
+            });
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
@@ -1177,6 +1186,7 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
     // Equal caps keep at most three generations running even after their slots time out.
     titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
+    classify: { concurrency: 2, hardCap: 2, slotWait: Duration.seconds(30) },
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
   };
 const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;

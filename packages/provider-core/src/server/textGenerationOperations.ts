@@ -14,6 +14,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
+  buildThreadClassificationPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -222,6 +223,29 @@ export function fromRunner(
     };
   });
 
+  const generateThreadClassification: ProviderTextGeneration["generateThreadClassification"] =
+    Effect.fn(`${name}.generateThreadClassification`)(function* (input) {
+      const generated = yield* run({
+        operation: "generateThreadClassification",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        responseTimeout: input.responseTimeout,
+        ...buildThreadClassificationPrompt({
+          title: input.title,
+          message: input.message,
+          categories: input.categories,
+          tags: input.tags,
+        }),
+      });
+      return {
+        categoryId:
+          typeof generated.categoryId === "string" && generated.categoryId.trim().length > 0
+            ? generated.categoryId.trim()
+            : null,
+        tags: Array.isArray(generated.tags) ? generated.tags : [],
+      };
+    });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn(`${name}.generateTranscriptionPostProcessing`)(function* (input) {
       return yield* run({
@@ -252,6 +276,7 @@ export function fromRunner(
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateThreadClassification,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

@@ -80,8 +80,9 @@ export interface SidebarProjectScopeMenuProps {
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
-  readonly groupBy?: "project" | "provider";
-  readonly onChangeGroupBy?: (next: "project" | "provider") => void;
+  readonly groupBy?: "project" | "provider" | "category";
+  readonly onChangeGroupBy?: (next: "project" | "provider" | "category") => void;
+  readonly showCategoryGroupBy?: boolean;
 }
 
 /**
@@ -106,6 +107,7 @@ export function SidebarProjectScopeMenu({
   onOpenAddProject,
   groupBy = "project",
   onChangeGroupBy,
+  showCategoryGroupBy = false,
 }: SidebarProjectScopeMenuProps) {
   const gt = useGT();
   const selected = environments.filter(
@@ -519,6 +521,20 @@ export function SidebarProjectScopeMenu({
               >
                 <T>Agent</T>
               </button>
+              {showCategoryGroupBy ? (
+                <button
+                  type="button"
+                  aria-pressed={groupBy === "category"}
+                  onClick={() => onChangeGroupBy("category")}
+                  className={
+                    groupBy === "category"
+                      ? "cursor-pointer rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-xs"
+                      : "cursor-pointer rounded-sm px-2 py-0.5 text-2xs font-medium text-muted-foreground hover:text-foreground"
+                  }
+                >
+                  <T>Category</T>
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

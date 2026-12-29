@@ -1256,6 +1256,22 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
     ),
   );
+  const threadCategoriesSupportedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(configValueAtom(environmentId))?.environment.capabilities.threadCategories === true,
+    ).pipe(Atom.withLabel(`environment-data:server:thread-categories-supported:${environmentId}`)),
+  );
+  const threadCategoriesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadCategories ?? []).pipe(
+      Atom.withLabel(`environment-data:server:thread-categories:${environmentId}`),
+    ),
+  );
+  const threadTagPresetsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadTagPresets ?? []).pipe(
+      Atom.withLabel(`environment-data:server:thread-tag-presets:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1593,6 +1609,21 @@ export function createServerEnvironmentAtoms<R, E>(
     settingsValueAtom,
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
+    threadCategoriesSupportedAtom,
+    threadCategoriesAtom,
+    threadTagPresetsAtom,
+    updateThreadCategories: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-thread-categories",
+      tag: WS_METHODS.serverUpdateThreadCategories,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateThreadTagPresets: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-thread-tag-presets",
+      tag: WS_METHODS.serverUpdateThreadTagPresets,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */

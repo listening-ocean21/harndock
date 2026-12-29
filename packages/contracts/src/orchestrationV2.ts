@@ -54,7 +54,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredThreadCategoryId, StoredThreadTags, ThreadCategoryId } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -671,6 +671,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  categoryId: Schema.optional(Schema.NullOr(StoredThreadCategoryId)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -2952,6 +2953,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  categoryId: Schema.optional(Schema.NullOr(StoredThreadCategoryId)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3058,6 +3060,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
+  categoryId: OrchestrationV2ThreadShell.fields.categoryId,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
@@ -3765,6 +3768,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Optional category id the new thread starts in. Ignored if absent from settings. */
+    categoryId: Schema.optional(ThreadCategoryId),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3888,8 +3893,17 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.tag.set"),
     commandId: CommandId,
     threadId: ThreadId,
-    tag: ThreadTag,
+    /** Server validates against ThreadTag when tagged=true; tagged=false matches raw stored strings. */
+    tag: Schema.String,
     tagged: Schema.Boolean,
+    expectedTags: Schema.optional(Schema.Array(Schema.String)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.category.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    categoryId: Schema.NullOr(ThreadCategoryId),
+    expectedCategoryId: Schema.optional(Schema.NullOr(ThreadCategoryId)),
   }),
   Schema.Struct({
     /** Joins a group (object) or leaves it (null). Rejected when the thread is not in `expectedGroup`. */
@@ -4749,6 +4763,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Optional category id for the newly launched thread. */
+  categoryId: Schema.optional(ThreadCategoryId),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

@@ -1,4 +1,15 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import {
+  DEFAULT_THREAD_CATEGORIES,
+  DEFAULT_THREAD_TAG_PRESETS,
+  ThreadCategory,
+  ThreadCategoryColor,
+  ThreadCategoryId,
+  ThreadCategoryName,
+  ThreadTag,
+  sanitizeThreadCategories,
+  sanitizeThreadTagPresets,
+} from "./threadTags.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1672,6 +1683,30 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Opt-in: automatically classify a new thread's category and tags after its first user message. */
+  threadAutoClassifyEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Environment-wide user-defined thread categories (O(1) rename/recolor/delete). */
+  threadCategories: Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(
+      Schema.Array(ThreadCategory),
+      SchemaTransformation.transform<ReadonlyArray<ThreadCategory>, ReadonlyArray<unknown>>({
+        decode: (values) => sanitizeThreadCategories(values),
+        encode: (values) => values,
+      }),
+    ),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_CATEGORIES)),
+  ),
+  /** Candidate tag presets for quick tagging and AI classification. */
+  threadTagPresets: Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(
+      Schema.Array(ThreadTag),
+      SchemaTransformation.transform<ReadonlyArray<ThreadTag>, ReadonlyArray<unknown>>({
+        decode: (values) => sanitizeThreadTagPresets(values),
+        encode: (values) => values,
+      }),
+    ),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_TAG_PRESETS)),
+  ),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
@@ -2458,6 +2493,7 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
+  threadAutoClassifyEnabled: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2649,6 +2685,72 @@ export function requiredScopesForServerSettingsPatch(
 }
 
 /** Host-executed project scripts require settings-write authority in addition to orchestration:operate. */
+export const ThreadCategoriesMutation = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("add"),
+    name: ThreadCategoryName,
+    color: ThreadCategoryColor,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("update"),
+    id: ThreadCategoryId,
+    name: Schema.optionalKey(ThreadCategoryName),
+    color: Schema.optionalKey(ThreadCategoryColor),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("remove"),
+    id: ThreadCategoryId,
+  }),
+]);
+export type ThreadCategoriesMutation = typeof ThreadCategoriesMutation.Type;
+
+export const ThreadCategoriesMutationResult = Schema.Struct({
+  categories: Schema.Array(ThreadCategory),
+  category: Schema.optionalKey(ThreadCategory),
+  result: Schema.Literals([
+    "added",
+    "updated",
+    "removed",
+    "unchanged",
+    "absent",
+    "not_found",
+    "conflict",
+  ]),
+});
+export type ThreadCategoriesMutationResult = typeof ThreadCategoriesMutationResult.Type;
+
+export const ThreadTagPresetsMutation = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("add"),
+    tag: ThreadTag,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("remove"),
+    tag: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("rename"),
+    from: Schema.String,
+    to: ThreadTag,
+  }),
+]);
+export type ThreadTagPresetsMutation = typeof ThreadTagPresetsMutation.Type;
+
+export const ThreadTagPresetsMutationResult = Schema.Struct({
+  presets: Schema.Array(ThreadTag),
+  result: Schema.Literals([
+    "added",
+    "present",
+    "removed",
+    "absent",
+    "renamed",
+    "unchanged",
+    "not_found",
+    "conflict",
+  ]),
+});
+export type ThreadTagPresetsMutationResult = typeof ThreadTagPresetsMutationResult.Type;
+
 export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {

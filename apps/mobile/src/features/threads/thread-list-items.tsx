@@ -3,6 +3,8 @@ import {
   type ThreadGroupDestination,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { threadTagLabel } from "@t3tools/client-runtime/state/thread-categories";
+import { serverEnvironment } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -1701,6 +1703,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const setThreadCategory = useAtomCommand(threadEnvironment.setCategory, { reportFailure: false });
+  const setThreadTag = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
+  const categoriesSupported = useAtomValue(
+    serverEnvironment.threadCategoriesSupportedAtom(thread.environmentId),
+  );
+  const threadCategories = useAtomValue(
+    serverEnvironment.threadCategoriesAtom(thread.environmentId),
+  );
+  const threadTagPresets = useAtomValue(
+    serverEnvironment.threadTagPresetsAtom(thread.environmentId),
+  );
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
       onToggleMultiSelect?.(thread);
@@ -1991,8 +2004,48 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // iOS MenuView encodes only three menu levels, so More > Organize > group
     // submenu would lose its children there.
     const groupsUnderMore = Platform.OS === "ios";
+    const categoryAndTagItems: MenuAction[] =
+      canOperateThread && categoriesSupported
+        ? [
+            {
+              id: "category-menu",
+              title: gt`Category`,
+              image: "folder",
+              subactions: [
+                ...threadCategories.map((category) => ({
+                  id: `category:set:${category.id}`,
+                  title: category.name,
+                  state: (thread.categoryId === category.id ? "on" : "off") as "on" | "off",
+                })),
+                {
+                  id: "category:none",
+                  title: gt`Uncategorized`,
+                  state: (!thread.categoryId ? "on" : "off") as "on" | "off",
+                },
+              ],
+            },
+            ...(() => {
+              const currentTags = thread.tags ?? [];
+              const tagChoices = [...new Set([...threadTagPresets, ...currentTags])];
+              return tagChoices.length > 0
+                ? [
+                    {
+                      id: "tags-menu",
+                      title: gt`Tags`,
+                      image: "tag",
+                      subactions: tagChoices.map((tag) => ({
+                        id: `tag:toggle:${tag}`,
+                        title: threadTagLabel(tag),
+                        state: (currentTags.includes(tag) ? "on" : "off") as "on" | "off",
+                      })),
+                    } satisfies MenuAction,
+                  ]
+                : [];
+            })(),
+          ]
+        : [];
     const organizeBase: MenuAction[] = [
-      ...(groupsUnderMore ? [] : groupMenuItems),
+      ...(groupsUnderMore ? [] : [...groupMenuItems, ...categoryAndTagItems]),
       ...(canMoveWorkspace
         ? [
             {
@@ -2045,7 +2098,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
     const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
     const shared = {
-      secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
+      secondary: groupsUnderMore
+        ? [...secondaryMetaItems, ...groupMenuItems, ...categoryAndTagItems]
+        : secondaryMetaItems,
       handOff: handOffActions,
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
@@ -2120,6 +2175,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canContinueElsewhere,
     canMoveWorkspace,
     canTurnIntoProject,
+    canOperateThread,
+    categoriesSupported,
+    threadCategories,
+    threadTagPresets,
+    thread.categoryId,
+    thread.tags,
     groupMenuItems,
     onStartMultiSelect,
     thread.runtime,
@@ -2150,6 +2211,35 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
         joinThreadGroup(thread, id, m);
+      }
+      if (nativeEvent.event === "category:none" || nativeEvent.event.startsWith("category:set:")) {
+        const categoryId =
+          nativeEvent.event === "category:none"
+            ? null
+            : nativeEvent.event.slice("category:set:".length);
+        void setThreadCategory({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            categoryId,
+            expectedCategoryId: thread.categoryId ?? null,
+          },
+        });
+        return;
+      }
+      if (nativeEvent.event.startsWith("tag:toggle:")) {
+        const rawTag = nativeEvent.event.slice("tag:toggle:".length);
+        const current = thread.tags ?? [];
+        void setThreadTag({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            tag: rawTag,
+            tagged: !current.includes(rawTag),
+            expectedTags: current,
+          },
+        });
+        return;
       }
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -2254,6 +2344,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      setThreadCategory,
+      setThreadTag,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,
@@ -2543,13 +2635,31 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       status={statusNode}
       belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        props.searchMatch || (thread.tags && thread.tags.length > 0) ? (
+          <View className="gap-1">
+            {thread.tags && thread.tags.length > 0 ? (
+              <Text
+                className={cn(
+                  "text-xs",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.mutedForegroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {thread.tags.slice(0, 3).map(threadTagLabel).join(" · ")}
+                {thread.tags.length > 3 ? ` +${thread.tags.length - 3}` : ""}
+              </Text>
+            ) : null}
+            {props.searchMatch ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+          </View>
         ) : null
       }
     />
@@ -2782,6 +2892,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 numberOfLines={1}
               >
                 {providerNameLabel}
+              </Text>
+            ) : null}
+            {thread.tags && thread.tags.length > 0 ? (
+              <Text
+                className={cn(
+                  "text-xs",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.tertiaryForegroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {thread.tags.slice(0, 3).map(threadTagLabel).join(" · ")}
+                {thread.tags.length > 3 ? ` +${thread.tags.length - 3}` : ""}
               </Text>
             ) : null}
             {props.searchMatch ? (

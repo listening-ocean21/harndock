@@ -27,6 +27,7 @@ import {
   type OrchestrationV2GetThreadProjectionInput,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadCategoryId } from "@t3tools/contracts/threadTags";
 import type {
   ProjectIconOverride,
   ProjectScript,
@@ -183,6 +184,17 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
   readonly expectedGroup?: ThreadGroup | null;
+}
+
+export interface SetThreadCategoryInput extends ThreadCommandInput {
+  readonly categoryId: ThreadCategoryId | null;
+  readonly expectedCategoryId?: ThreadCategoryId | null;
+}
+
+export interface SetThreadTagInput extends ThreadCommandInput {
+  readonly tag: string;
+  readonly tagged: boolean;
+  readonly expectedTags?: ReadonlyArray<string>;
 }
 
 interface StartThreadBootstrap {
@@ -931,6 +943,33 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     threadId: input.threadId,
     group: input.group,
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+  });
+});
+
+export const setThreadCategory = Effect.fn("EnvironmentCommands.setThreadCategory")(function* (
+  input: SetThreadCategoryInput,
+) {
+  return yield* dispatch({
+    type: "thread.category.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    categoryId: input.categoryId,
+    ...(input.expectedCategoryId === undefined
+      ? {}
+      : { expectedCategoryId: input.expectedCategoryId }),
+  });
+});
+
+export const setThreadTag = Effect.fn("EnvironmentCommands.setThreadTag")(function* (
+  input: SetThreadTagInput,
+) {
+  return yield* dispatch({
+    type: "thread.tag.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    tag: input.tag,
+    tagged: input.tagged,
+    ...(input.expectedTags === undefined ? {} : { expectedTags: input.expectedTags }),
   });
 });
 

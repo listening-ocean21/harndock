@@ -1293,6 +1293,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverUpdateThreadCategories,
+  WS_METHODS.serverUpdateThreadTagPresets,
   WS_METHODS.serverSetTelemetryTier,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
@@ -2545,6 +2547,10 @@ export const layerServerConfigWsRpc = (options: {
               ? { ...redacted, sparseWire: true as const }
               : redacted;
           }),
+        [WS_METHODS.serverUpdateThreadCategories]: (mutation) =>
+          serverSettings.updateThreadCategories(mutation),
+        [WS_METHODS.serverUpdateThreadTagPresets]: (mutation) =>
+          serverSettings.updateThreadTagPresets(mutation),
         [WS_METHODS.serverUpsertKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
@@ -3908,6 +3914,7 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.categoryId === undefined ? {} : { categoryId: input.categoryId }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {

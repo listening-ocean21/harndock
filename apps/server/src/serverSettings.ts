@@ -24,7 +24,18 @@ import {
   globalIdleCompaction,
   withIdleCompaction,
   type ServerSettingsPatch,
+  type ThreadCategoriesMutation,
+  type ThreadCategoriesMutationResult,
+  type ThreadTagPresetsMutation,
+  type ThreadTagPresetsMutationResult,
 } from "@t3tools/contracts/settings";
+import {
+  MAX_THREAD_CATEGORIES,
+  MAX_THREAD_TAG_PRESETS,
+  normalizeThreadCategoryName,
+  type ThreadCategory,
+  type ThreadTag,
+} from "@t3tools/contracts/threadTags";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -261,6 +272,174 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
+function applyThreadCategoriesMutation(
+  settings: ServerSettings,
+  mutation: ThreadCategoriesMutation,
+  settingsPath: string,
+): Effect.Effect<
+  { readonly nextSettings: ServerSettings; readonly outcome: ThreadCategoriesMutationResult },
+  ServerSettingsError
+> {
+  const current = [...settings.threadCategories];
+  switch (mutation.type) {
+    case "add": {
+      const normalized = normalizeThreadCategoryName(mutation.name);
+      if (current.some((item) => normalizeThreadCategoryName(item.name) === normalized)) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { categories: current, result: "conflict" },
+        });
+      }
+      if (current.length >= MAX_THREAD_CATEGORIES) {
+        return Effect.fail(
+          new ServerSettingsError({
+            settingsPath,
+            operation: "write-file",
+            cause: `Cannot add more than ${MAX_THREAD_CATEGORIES} thread categories.`,
+          }),
+        );
+      }
+      const existingIds = new Set(current.map((item) => item.id));
+      let nextIndex = current.length + 1;
+      let id = `cat-${nextIndex}`;
+      while (existingIds.has(id)) {
+        nextIndex += 1;
+        id = `cat-${nextIndex}`;
+      }
+      const category: ThreadCategory = { id, name: mutation.name, color: mutation.color };
+      const nextCategories = [...current, category];
+      return Effect.succeed({
+        nextSettings: { ...settings, threadCategories: nextCategories },
+        outcome: { categories: nextCategories, category, result: "added" },
+      });
+    }
+    case "update": {
+      const index = current.findIndex((item) => item.id === mutation.id);
+      if (index === -1) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { categories: current, result: "not_found" },
+        });
+      }
+      const existing = current[index]!;
+      const nextName = mutation.name ?? existing.name;
+      const nextColor = mutation.color ?? existing.color;
+      if (nextName === existing.name && nextColor === existing.color) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { categories: current, category: existing, result: "unchanged" },
+        });
+      }
+      const normalized = normalizeThreadCategoryName(nextName);
+      if (
+        current.some(
+          (item, i) => i !== index && normalizeThreadCategoryName(item.name) === normalized,
+        )
+      ) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { categories: current, result: "conflict" },
+        });
+      }
+      const updated: ThreadCategory = { id: existing.id, name: nextName, color: nextColor };
+      const nextCategories = current.map((item, i) => (i === index ? updated : item));
+      return Effect.succeed({
+        nextSettings: { ...settings, threadCategories: nextCategories },
+        outcome: { categories: nextCategories, category: updated, result: "updated" },
+      });
+    }
+    case "remove": {
+      if (!current.some((item) => item.id === mutation.id)) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { categories: current, result: "absent" },
+        });
+      }
+      const nextCategories = current.filter((item) => item.id !== mutation.id);
+      return Effect.succeed({
+        nextSettings: { ...settings, threadCategories: nextCategories },
+        outcome: { categories: nextCategories, result: "removed" },
+      });
+    }
+  }
+}
+
+function applyThreadTagPresetsMutation(
+  settings: ServerSettings,
+  mutation: ThreadTagPresetsMutation,
+  settingsPath: string,
+): Effect.Effect<
+  { readonly nextSettings: ServerSettings; readonly outcome: ThreadTagPresetsMutationResult },
+  ServerSettingsError
+> {
+  const current: ThreadTag[] = [...settings.threadTagPresets];
+  switch (mutation.type) {
+    case "add": {
+      const normalized = mutation.tag.normalize("NFC");
+      if (current.some((tag) => tag.normalize("NFC") === normalized)) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { presets: current, result: "present" },
+        });
+      }
+      if (current.length >= MAX_THREAD_TAG_PRESETS) {
+        return Effect.fail(
+          new ServerSettingsError({
+            settingsPath,
+            operation: "write-file",
+            cause: `Cannot add more than ${MAX_THREAD_TAG_PRESETS} tag presets.`,
+          }),
+        );
+      }
+      const nextPresets = [...current, mutation.tag];
+      return Effect.succeed({
+        nextSettings: { ...settings, threadTagPresets: nextPresets },
+        outcome: { presets: nextPresets, result: "added" },
+      });
+    }
+    case "remove": {
+      if (!current.includes(mutation.tag)) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { presets: current, result: "absent" },
+        });
+      }
+      const nextPresets = current.filter((tag) => tag !== mutation.tag);
+      return Effect.succeed({
+        nextSettings: { ...settings, threadTagPresets: nextPresets },
+        outcome: { presets: nextPresets, result: "removed" },
+      });
+    }
+    case "rename": {
+      const index = current.indexOf(mutation.from);
+      if (index === -1) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { presets: current, result: "not_found" },
+        });
+      }
+      if (mutation.from === mutation.to) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { presets: current, result: "unchanged" },
+        });
+      }
+      const normalized = mutation.to.normalize("NFC");
+      if (current.some((tag, i) => i !== index && tag.normalize("NFC") === normalized)) {
+        return Effect.succeed({
+          nextSettings: settings,
+          outcome: { presets: current, result: "conflict" },
+        });
+      }
+      const nextPresets = current.map((tag, i) => (i === index ? mutation.to : tag));
+      return Effect.succeed({
+        nextSettings: { ...settings, threadTagPresets: nextPresets },
+        outcome: { presets: nextPresets, result: "renamed" },
+      });
+    }
+  }
+}
+
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -418,6 +597,14 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly updateThreadCategories: (
+      mutation: ThreadCategoriesMutation,
+    ) => Effect.Effect<ThreadCategoriesMutationResult, ServerSettingsError>;
+
+    readonly updateThreadTagPresets: (
+      mutation: ThreadTagPresetsMutation,
+    ) => Effect.Effect<ThreadTagPresetsMutationResult, ServerSettingsError>;
+
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
@@ -504,6 +691,34 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    updateThreadCategories: Effect.fn("ServerSettings.updateThreadCategories")(
+      function* (mutation) {
+        let outcome: ThreadCategoriesMutationResult | undefined;
+        const next = yield* updateTestSettings((currentSettings) =>
+          applyThreadCategoriesMutation(currentSettings, mutation, "test settings").pipe(
+            Effect.map((applied) => {
+              outcome = applied.outcome;
+              return applied.nextSettings;
+            }),
+          ),
+        );
+        return outcome ?? { categories: [...next.threadCategories], result: "unchanged" };
+      },
+    ),
+    updateThreadTagPresets: Effect.fn("ServerSettings.updateThreadTagPresets")(
+      function* (mutation) {
+        let outcome: ThreadTagPresetsMutationResult | undefined;
+        const next = yield* updateTestSettings((currentSettings) =>
+          applyThreadTagPresetsMutation(currentSettings, mutation, "test settings").pipe(
+            Effect.map((applied) => {
+              outcome = applied.outcome;
+              return applied.nextSettings;
+            }),
+          ),
+        );
+        return outcome ?? { presets: [...next.threadTagPresets], result: "unchanged" };
+      },
+    ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
@@ -1766,6 +1981,7 @@ const make = Effect.gen(function* () {
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     guard?: (current: ServerSettings) => boolean,
+    options?: { readonly skipIfUnchanged?: boolean },
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1782,14 +1998,15 @@ const make = Effect.gen(function* () {
           const snapshot = yield* getMaterializedSettings;
           if (!guard(snapshot)) return snapshot;
         }
+        const nextCandidate = yield* update(current);
+        if (options?.skipIfUnchanged === true && nextCandidate === current) {
+          return yield* getMaterializedSettings;
+        }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedObservabilityUrls(
-            current,
-            withEchoedSecretReferences(current, yield* update(current)),
-          ),
+          withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, nextCandidate)),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -2030,6 +2247,42 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    updateThreadCategories: Effect.fn("ServerSettings.updateThreadCategories")(
+      function* (mutation) {
+        let outcome: ThreadCategoriesMutationResult | undefined;
+        const next = yield* updateAndPersistSettings(
+          {},
+          (current) =>
+            applyThreadCategoriesMutation(current, mutation, settingsPath).pipe(
+              Effect.map((applied) => {
+                outcome = applied.outcome;
+                return applied.nextSettings;
+              }),
+            ),
+          undefined,
+          { skipIfUnchanged: true },
+        );
+        return outcome ?? { categories: [...next.threadCategories], result: "unchanged" };
+      },
+    ),
+    updateThreadTagPresets: Effect.fn("ServerSettings.updateThreadTagPresets")(
+      function* (mutation) {
+        let outcome: ThreadTagPresetsMutationResult | undefined;
+        const next = yield* updateAndPersistSettings(
+          {},
+          (current) =>
+            applyThreadTagPresetsMutation(current, mutation, settingsPath).pipe(
+              Effect.map((applied) => {
+                outcome = applied.outcome;
+                return applied.nextSettings;
+              }),
+            ),
+          undefined,
+          { skipIfUnchanged: true },
+        );
+        return outcome ?? { presets: [...next.threadTagPresets], result: "unchanged" };
+      },
+    ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

@@ -132,7 +132,22 @@
       "locked": true
     },
     "textGenerators": { "value": {}, "locked": true },
+    "threadAutoClassifyEnabled": { "value": false, "locked": true },
+    "threadCategories": {
+      "value": [
+        { "id": "cat-feat", "name": "功能开发", "color": "green" },
+        { "id": "cat-fix", "name": "功能修复", "color": "red" },
+        { "id": "cat-perf", "name": "性能优化", "color": "amber" },
+        { "id": "cat-research", "name": "调研方案", "color": "blue" },
+        { "id": "cat-ops", "name": "运维发布", "color": "purple" }
+      ],
+      "locked": true
+    },
     "threadGroupsEnabled": { "value": false, "locked": true },
+    "threadTagPresets": {
+      "value": ["调研中", "开发中", "待评审", "已阻塞"],
+      "locked": true
+    },
     "threadTitleInstructions": { "value": "", "locked": true },
     "usageHistoryRetentionDays": { "value": 92, "locked": true },
     "usageLimitSources": { "value": {}, "locked": true },

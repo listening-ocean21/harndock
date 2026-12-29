@@ -45,6 +45,21 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
+vi.mock("../components/threadTagDialogStore", () => ({
+  openThreadTagDialog: vi.fn(),
+}));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: () => false,
+  },
+}));
+vi.mock("../state/server", () => ({
+  serverEnvironment: {
+    threadCategoriesSupportedAtom: () => "supported",
+    threadCategoriesAtom: () => "categories",
+    threadTagPresetsAtom: () => "tagPresets",
+  },
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -84,7 +99,13 @@ vi.mock("../state/threadHandoff", () => ({
   readCanMoveThreads: () => false,
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/threads", () => ({
+  threadEnvironment: {
+    updateMetadata: "metadata",
+    setCategory: "setCategory",
+    setTag: "setTag",
+  },
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");

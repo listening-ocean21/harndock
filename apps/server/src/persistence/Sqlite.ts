@@ -19,6 +19,7 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { syncBetaIntoDesktopDevIfNeeded } from "./BetaStartupSync.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -215,16 +216,20 @@ export const layerMemory = Layer.provideMerge(
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,
+  options?: { readonly syncFromBeta?: boolean },
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
       yield* initializeV2Database(dbPath);
+      if (options?.syncFromBeta === true) {
+        yield* syncBetaIntoDesktopDevIfNeeded(dbPath);
+      }
       return fromPath(dbPath);
     }),
   );
 
-export const layerConfig = makeLayerConfig(layerFromPath);
+export const layerConfig = makeLayerConfig(layerFromPath, { syncFromBeta: true });
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(

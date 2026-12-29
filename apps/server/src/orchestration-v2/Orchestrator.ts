@@ -22,6 +22,7 @@ import {
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
+import { isValidThreadTag, MAX_THREAD_TAGS } from "@t3tools/contracts/threadTags";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2ThreadLinkMetadata,
@@ -940,6 +941,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.category.set":
     case "thread.group.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
@@ -1033,6 +1035,19 @@ function pendingThreadTitleGenerationEffect(
     commandId,
     threadId,
     request: { type: "thread-title.generate", kind },
+  };
+}
+
+function pendingThreadClassificationEffect(
+  commandId: CommandId,
+  threadId: ThreadId,
+  messageId: MessageId,
+): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:thread-classification.generate:${threadId}`,
+    commandId,
+    threadId,
+    request: { type: "thread-classification.generate", messageId },
   };
 }
 
@@ -5328,11 +5343,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const group =
-      command.group !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-        ? command.group
+      command.group !== undefined && settings.threadGroupsEnabled ? command.group : undefined;
+    const categoryId =
+      command.categoryId !== undefined &&
+      settings.threadCategories.some((category) => category.id === command.categoryId)
+        ? command.categoryId
         : undefined;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
@@ -5348,6 +5366,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(categoryId === undefined ? {} : { categoryId }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
       pullRequests:
@@ -5781,6 +5800,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.category.set"
           | "thread.group.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
@@ -5915,6 +5935,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Thread ${command.threadId} was stopped.`,
         });
+      }
+    }
+    if (command.type === "thread.category.set") {
+      const currentCategoryId = thread.categoryId ?? null;
+      if (
+        command.expectedCategoryId !== undefined &&
+        command.expectedCategoryId !== currentCategoryId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread's category changed. Review it and try again.",
+        });
+      }
+      if (command.categoryId === currentCategoryId) return;
+      if (command.categoryId !== null) {
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        if (!settings.threadCategories.some((category) => category.id === command.categoryId)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread category "${command.categoryId}" does not exist.`,
+          });
+        }
+      }
+    }
+    if (command.type === "thread.tag.set") {
+      const currentTags = thread.tags ?? [];
+      if (command.expectedTags !== undefined) {
+        const currentSet = new Set(currentTags);
+        const expectedSet = new Set(command.expectedTags);
+        const sameTags =
+          currentSet.size === expectedSet.size &&
+          [...currentSet].every((tag) => expectedSet.has(tag));
+        if (!sameTags) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread's tags changed. Review its tags and try again.",
+          });
+        }
+      }
+      if (command.tagged) {
+        const trimmed = command.tag.trim();
+        if (!isValidThreadTag(trimmed)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "A thread tag must be a non-empty single line of at most 64 characters.",
+          });
+        }
+        if (currentTags.includes(trimmed)) return;
+        if (currentTags.length >= MAX_THREAD_TAGS) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `A thread can have at most ${MAX_THREAD_TAGS} tags.`,
+          });
+        }
+      } else if (!currentTags.includes(command.tag)) {
+        return;
       }
     }
     if (command.type === "thread.group.set") {
@@ -6727,14 +6808,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        case "thread.category.set":
+          return { ...thread, categoryId: command.categoryId };
         case "thread.tag.set": {
           const current = thread.tags ?? [];
+          const trimmed = command.tagged ? command.tag.trim() : command.tag;
           return {
             ...thread,
             tags: command.tagged
-              ? current.includes(command.tag)
+              ? current.includes(trimmed)
                 ? current
-                : [...current, command.tag]
+                : [...current, trimmed]
               : current.filter((tag) => tag !== command.tag),
           };
         }
@@ -7256,6 +7340,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
         case "thread.tag.set":
+          return "thread.tags-updated" as const;
+        case "thread.category.set":
           return "thread.tags-updated" as const;
         // Like a tag, a group is organization and not activity. Older clients decode this event.
         case "thread.group.set":
@@ -9702,6 +9788,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ]);
       projection = applyToProjection(projection, event);
+    }
+    const isFirstHumanMessage =
+      command.createdBy === "user" &&
+      command.notification === undefined &&
+      command.guestMessageId === undefined &&
+      command.scheduledTaskId === undefined &&
+      command.senderThreadId === undefined &&
+      command.linkedSender === undefined &&
+      command.idleCompaction === undefined &&
+      command.delegatedCompletion === undefined &&
+      command.restartContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.dshGatewayFallbackOfRunId === undefined &&
+      command.usageLimitRecoveryRequestId === undefined &&
+      !isNativeMaintenanceCommand(command) &&
+      !isAttachmentOnlyBootstrapPrompt(command.text) &&
+      command.text.trim().length > 0 &&
+      projection.thread.lineage.sideChat !== true &&
+      projection.thread.delegatedFrom == null &&
+      projection.thread.launchedFrom == null &&
+      projection.thread.workflowRun == null;
+    if (
+      isFirstHumanMessage &&
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadAutoClassifyEnabled === true &&
+      (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
+        0
+    ) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        pendingThreadClassificationEffect(command.commandId, command.threadId, command.messageId),
+      ]);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
@@ -20174,6 +20293,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effectTypes: [
               "provider-runtime.continue",
               "thread-title.generate",
+              "thread-classification.generate",
               "provider-turn.start",
               "provider-turn.restart",
               "provider-thread.rollback",
@@ -20232,6 +20352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
+      case "thread.category.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
@@ -20762,8 +20883,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||
-          // A group the thread already has changes nothing; a launch claims its command id this way.
+          // A group/category/tag the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          command.type === "thread.category.set" ||
+          command.type === "thread.tag.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

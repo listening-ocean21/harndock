@@ -4,6 +4,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
+import { openThreadTagDialog } from "../components/threadTagDialogStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -50,6 +51,8 @@ import {
   readProjects,
   readThreadShell,
 } from "../state/entities";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
@@ -106,6 +109,12 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const setThreadCategory = useOrchestrationCommand(threadEnvironment.setCategory, {
+    reportFailure: false,
+  });
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -146,6 +155,15 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
+    const categoriesSupported = appAtomRegistry.get(
+      serverEnvironment.threadCategoriesSupportedAtom(threadRef.environmentId),
+    );
+    const categories = categoriesSupported
+      ? appAtomRegistry.get(serverEnvironment.threadCategoriesAtom(threadRef.environmentId))
+      : [];
+    const tagPresets = categoriesSupported
+      ? appAtomRegistry.get(serverEnvironment.threadTagPresetsAtom(threadRef.environmentId))
+      : [];
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
@@ -158,6 +176,11 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
+        categoriesSupported,
+        categories,
+        currentCategoryId: thread.categoryId ?? null,
+        tagPresets,
+        currentTags: thread.tags ?? [],
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -216,6 +239,43 @@ export function useThreadActionMenu(input: {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
+        return;
+      }
+      if (action === "category:none" || action.startsWith("category:")) {
+        const categoryId = action === "category:none" ? null : action.slice("category:".length);
+        const result = await setThreadCategory({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            categoryId,
+            expectedCategoryId: thread.categoryId ?? null,
+          },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Failed to update category")), squashAtomCommandFailure(result), m);
+        }
+        return;
+      }
+      if (action === "tag:new") {
+        openThreadTagDialog(threadRef);
+        return;
+      }
+      if (action.startsWith("tag-toggle:")) {
+        const rawTag = action.slice("tag-toggle:".length);
+        const current = thread.tags ?? [];
+        const tagged = !current.includes(rawTag);
+        const result = await setThreadTag({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            tag: rawTag,
+            tagged,
+            expectedTags: current,
+          },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Failed to update tags")), squashAtomCommandFailure(result), m);
+        }
         return;
       }
       const reportFailure = async (

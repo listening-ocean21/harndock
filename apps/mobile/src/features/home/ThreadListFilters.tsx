@@ -6,6 +6,10 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
+  CategoryFacetsSnapshot,
+  CategoryFilterScope,
+} from "@t3tools/client-runtime/state/thread-categories";
+import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
@@ -17,6 +21,9 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly categoryFacets?: CategoryFacetsSnapshot | undefined;
+  readonly selectedCategoryScope?: CategoryFilterScope | undefined;
+  readonly onCategoryScopeChange?: ((scope: CategoryFilterScope) => void) | undefined;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -30,6 +37,14 @@ export function ThreadListFilters(props: {
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
   );
+  const categoryScope = props.selectedCategoryScope ?? "all";
+  const selectedCategoryFacet = props.categoryFacets?.facets.find(
+    (facet) => facet.scopeKey === categoryScope,
+  );
+  const categoryMenuLabel =
+    categoryScope === "none"
+      ? gt`Uncategorized`
+      : (selectedCategoryFacet?.displayName ?? gt`All categories`);
   return (
     <ScrollView
       horizontal
@@ -94,7 +109,34 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.categoryFacets && props.onCategoryScopeChange ? (
+        <ListFilterMenu
+          label={categoryMenuLabel}
+          accessibilityLabel={gt`Filter threads by category`}
+          active={categoryScope !== "all"}
+          actions={[
+            {
+              id: "all",
+              title: `${gt`All`} (${props.categoryFacets.allCount})`,
+              state: categoryScope === "all" ? "on" : "off",
+            },
+            {
+              id: "none",
+              title: `${gt`Uncategorized`} (${props.categoryFacets.uncategorizedCount})`,
+              state: categoryScope === "none" ? "on" : "off",
+            },
+            ...props.categoryFacets.facets.map((facet) => ({
+              id: facet.scopeKey,
+              title: `${facet.displayName} (${facet.count})`,
+              state: categoryScope === facet.scopeKey ? ("on" as const) : ("off" as const),
+            })),
+          ]}
+          onSelect={(id) => props.onCategoryScopeChange?.(id as CategoryFilterScope)}
+        />
+      ) : null}
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      categoryScope !== "all" ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
@@ -102,6 +144,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onCategoryScopeChange?.("all");
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

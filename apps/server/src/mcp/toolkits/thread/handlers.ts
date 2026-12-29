@@ -596,4 +596,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
+  t3_thread_category: writesThread((input) =>
+    Effect.gen(function* () {
+      if (input.action === "set" && !input.categoryId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "set requires `categoryId`.",
+        });
+      }
+      return yield* dispatch(input.threadId, (common) => ({
+        ...common,
+        type: "thread.category.set",
+        categoryId: input.action === "set" ? input.categoryId! : null,
+      }));
+    }),
+  ),
+  t3_thread_tag: writesThread((input) =>
+    dispatch(input.threadId, (common) => ({
+      ...common,
+      type: "thread.tag.set",
+      tag: input.tag,
+      tagged: input.action === "add",
+    })),
+  ),
 });

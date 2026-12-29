@@ -114,4 +114,27 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("includes checked Category and Tags submenus in sidebar menu when supported", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      categoriesSupported: true,
+      categories: [
+        { id: "cat-feat", name: "功能开发", color: "green" },
+        { id: "cat-fix", name: "功能修复", color: "red" },
+      ],
+      currentCategoryId: "cat-feat",
+      tagPresets: ["调研中", "开发中"],
+      currentTags: ["调研中"],
+      confirmsDelete: false,
+    });
+    const organize = items.find((item) => item.id === "organize");
+    const categories = organize?.children?.find((item) => item.id === "categories");
+    const tags = organize?.children?.find((item) => item.id === "tags");
+    expect(categories?.children?.find((c) => c.id === "category:cat-feat")?.checked).toBe(true);
+    expect(categories?.children?.find((c) => c.id === "category:none")?.checked).toBe(false);
+    expect(tags?.children?.find((t) => t.id === "tag-toggle:调研中")?.checked).toBe(true);
+    expect(tags?.children?.find((t) => t.id === "tag-toggle:开发中")?.checked).toBe(false);
+    expect(tags?.children?.some((t) => t.id === "tag:new")).toBe(true);
+  });
 });
