@@ -31,6 +31,9 @@ export const DSH_GATEWAY_FAILURE_TOOL_ITEM_TYPES = [
   "subagent",
 ] as const;
 
+/** T3 records workspace preparation as a command_execution item, though no agent tool has run. */
+const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
 const GMT8_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 const DSH_GATEWAY_FAILURE_CLASSES: ReadonlySet<OrchestrationV2ProviderFailureClass> = new Set([
@@ -169,11 +172,11 @@ export function dshGatewayFallbackAction(
     return null;
   }
   if (input.runtimeRequests.some((request) => request.status === "pending")) return null;
-  return input.turnItems.some(
+  const toolSideEffect = input.turnItems.some(
     (item) =>
       item.runId === run.id &&
-      (DSH_GATEWAY_FAILURE_TOOL_ITEM_TYPES as ReadonlyArray<string>).includes(item.type),
-  )
-    ? "select_only"
-    : "retry";
+      (DSH_GATEWAY_FAILURE_TOOL_ITEM_TYPES as ReadonlyArray<string>).includes(item.type) &&
+      !(item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT),
+  );
+  return toolSideEffect ? "select_only" : "retry";
 }

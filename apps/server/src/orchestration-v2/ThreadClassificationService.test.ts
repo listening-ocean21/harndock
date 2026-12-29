@@ -42,13 +42,14 @@ function makeHarness(
     options.generateClassification ??
       (() => Effect.succeed({ categoryId: "cat-perf", tags: ["调研中", "unknown-tag"] })),
   );
+  const autoClassify = options.autoClassify ?? true;
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-classification" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
-      ...(options.autoClassify ? { settings: { threadAutoClassifyEnabled: true } } : {}),
+      settings: { threadAutoClassifyEnabled: autoClassify },
       textGeneration: { generateThreadClassification },
     },
   );
@@ -80,7 +81,7 @@ function makeHarness(
   ).pipe(Layer.provide(ProjectStore.layer.pipe(Layer.provide(layerDatabase))));
 
   const layerSettings = ServerSettings.layerTest(
-    options.autoClassify ? { threadAutoClassifyEnabled: true } : {},
+    autoClassify ? {} : { threadAutoClassifyEnabled: false },
   );
   const layerService = ThreadClassification.layer.pipe(
     Layer.provide(
@@ -106,42 +107,39 @@ function makeHarness(
 }
 
 describe("ThreadClassificationService", () => {
-  it.effect(
-    "does not enqueue or invoke model when threadAutoClassifyEnabled is off by default",
-    () => {
-      const harness = makeHarness();
-      return Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("thread:classify-off");
-        const messageId = MessageId.make("msg:classify-off");
+  it.effect("does not enqueue or invoke model when threadAutoClassifyEnabled is turned off", () => {
+    const harness = makeHarness({ autoClassify: false });
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:classify-off");
+      const messageId = MessageId.make("msg:classify-off");
 
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("cmd:create-off"),
-          threadId,
-          projectId,
-          title: "New thread",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-          initialMessage: {
-            messageId,
-            text: "Investigate virtual list scroll jank",
-            attachments: [],
-          },
-        });
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd:create-off"),
+        threadId,
+        projectId,
+        title: "New thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: {
+          messageId,
+          text: "Investigate virtual list scroll jank",
+          attachments: [],
+        },
+      });
 
-        const queued = yield* outbox.get(`effect:thread-classification.generate:${threadId}`);
-        assert.equal(queued._tag, "None");
-        assert.equal(harness.generateThreadClassification.mock.calls.length, 0);
-      }).pipe(Effect.provide(harness.layer));
-    },
-  );
+      const queued = yield* outbox.get(`effect:thread-classification.generate:${threadId}`);
+      assert.equal(queued._tag, "None");
+      assert.equal(harness.generateThreadClassification.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  });
 
   it.effect("classifies category and valid tags when enabled and respects manual overrides", () => {
     const harness = makeHarness({ autoClassify: true });

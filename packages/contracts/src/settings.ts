@@ -1683,8 +1683,8 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Opt-in: automatically classify a new thread's category and tags after its first user message. */
-  threadAutoClassifyEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Automatically classify a new thread's category and tags after its first user message. On unless stored false; see `ServerSettingsFullWire`. */
+  threadAutoClassifyEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Environment-wide user-defined thread categories (O(1) rename/recolor/delete). */
   threadCategories: Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -1883,6 +1883,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerS
 export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
   ...fields,
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  threadAutoClassifyEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 }));
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
@@ -2032,6 +2033,7 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
   // Sparse replies decode through `ServerSettingsFullWire`, whose missing key means an old server.
   const hydrated: Record<string, unknown> = {
     promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
+    threadAutoClassifyEnabled: DEFAULT_SERVER_SETTINGS.threadAutoClassifyEnabled,
     ...sparse,
   };
   for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {

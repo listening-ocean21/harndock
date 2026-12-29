@@ -132,7 +132,7 @@
       "locked": true
     },
     "textGenerators": { "value": {}, "locked": true },
-    "threadAutoClassifyEnabled": { "value": false, "locked": true },
+    "threadAutoClassifyEnabled": { "value": true, "locked": true },
     "threadCategories": {
       "value": [
         { "id": "cat-feat", "name": "功能开发", "color": "green" },

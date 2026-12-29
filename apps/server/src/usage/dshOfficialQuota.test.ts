@@ -460,6 +460,20 @@ describe("dshGatewayFallbackAction", () => {
     }
   });
 
+  it("retries when the only command item is T3's workspace preparation", () => {
+    const { threadId, runId, input } = fallbackState();
+    const preparation = makeTurnItem(threadId, TurnItemId.make("item:workspace_preparation"), now, {
+      type: "command_execution",
+      runId,
+      input: "Preparing workspace",
+      output: "Workspace preparation completed.",
+      exitCode: 0,
+    });
+    expect(
+      dshGatewayFallbackAction({ ...input, turnItems: [...input.turnItems, preparation] }),
+    ).toBe("retry");
+  });
+
   it("retries when the run has only read-only items", () => {
     const { threadId, runId, input } = fallbackState();
     const assistant = makeTurnItem(threadId, TurnItemId.make("item:assistant"), now, {

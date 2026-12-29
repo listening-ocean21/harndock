@@ -253,6 +253,45 @@ it.effect("retries a failed gateway run on the personal account when no tool ran
   }),
 );
 
+it.effect("retries a failed gateway run whose only command item is workspace preparation", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:fallback:workspace-prep");
+    const runId = RunId.make("run:fallback:workspace-prep");
+    const thread = makeThread(threadId, now, {
+      providerInstanceId: dshInstanceId,
+      modelSelection: gateway,
+    });
+    const run = failedRun(threadId, runId);
+    const preparation = makeTurnItem(threadId, TurnItemId.make("item:workspace-prep"), now, {
+      type: "command_execution",
+      runId,
+      input: "Preparing workspace",
+      output: "Workspace preparation completed.",
+      exitCode: 0,
+    });
+    const layer = makeLayer();
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* seedThread(sink, thread, [run], [failureItem(threadId, runId), preparation]);
+
+      const worker = yield* DshGatewayFallbackWorker.make;
+      yield* worker.handleEvent(runEvent("event:trigger:workspace-prep", "run.updated", run, now));
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(projection.thread.modelSelection, personal);
+      assert.lengthOf(projection.runs, 2);
+      const retry = projection.runs.find((candidate) => candidate.id !== runId);
+      assert.deepEqual(retry?.modelSelection, personal);
+      const retryMessage = projection.messages.find(
+        (message) => message.text === "Continue where you left off.",
+      );
+      assert.isDefined(retryMessage);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("only changes the thread selection when the failed gateway run used tools", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:fallback:tools");
