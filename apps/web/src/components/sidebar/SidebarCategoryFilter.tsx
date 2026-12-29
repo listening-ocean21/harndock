@@ -62,139 +62,162 @@ export const SidebarCategoryFilter = memo(function SidebarCategoryFilter(props: 
   };
 
   return (
-    <div data-testid="sidebar-category-filter" className="mx-2 mb-1.5 flex h-8 items-center gap-1">
-      <div
-        role="tablist"
-        aria-label={gt`Category filter`}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    <div
+      data-testid="sidebar-category-filter"
+      role="tablist"
+      aria-label={gt`Category filter`}
+      className="mx-2 mb-1.5 flex flex-wrap items-center gap-1"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selectedScope === "all"}
+        data-category-scope="all"
+        onClick={() => onSelectScope("all")}
+        className={cn(
+          "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selectedScope === "all"
+            ? "border-sidebar-border bg-sidebar-row-active text-sidebar-foreground shadow-xs"
+            : "border-sidebar-border/70 bg-sidebar-control-surface/60 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={selectedScope === "all"}
-          data-category-scope="all"
-          onClick={() => onSelectScope("all")}
+        <span>{gt`All`}</span>
+        <span
           className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "tabular-nums text-3xs",
             selectedScope === "all"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-sidebar-border/80 bg-sidebar-control-surface/70 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              ? "text-sidebar-foreground/75"
+              : "text-sidebar-muted-foreground/80",
           )}
         >
-          <span>{gt`All`}</span>
-          <span className="tabular-nums opacity-75">{snapshot.allCount}</span>
-        </button>
+          {snapshot.allCount}
+        </span>
+      </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={selectedScope === "none"}
-          data-category-scope="none"
-          onClick={() => onSelectScope("none")}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selectedScope === "none"}
+        data-category-scope="none"
+        onClick={() => onSelectScope("none")}
+        className={cn(
+          "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selectedScope === "none"
+            ? "border-sidebar-border bg-sidebar-row-active text-sidebar-foreground shadow-xs"
+            : "border-sidebar-border/70 bg-sidebar-control-surface/60 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        <span>{gt`Uncategorized`}</span>
+        <span
           className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "tabular-nums text-3xs",
             selectedScope === "none"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-sidebar-border/80 bg-sidebar-control-surface/70 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              ? "text-sidebar-foreground/75"
+              : "text-sidebar-muted-foreground/80",
           )}
         >
-          <span>{gt`Uncategorized`}</span>
-          <span className="tabular-nums opacity-75">{snapshot.uncategorizedCount}</span>
-        </button>
+          {snapshot.uncategorizedCount}
+        </span>
+      </button>
 
-        {visibleFacets.map((facet) => {
-          const selected = selectedScope === facet.scopeKey;
-          return (
-            <button
-              key={facet.scopeKey}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-category-scope={facet.scopeKey}
-              onClick={() => onSelectScope(facet.scopeKey)}
+      {visibleFacets.map((facet) => {
+        const selected = selectedScope === facet.scopeKey;
+        return (
+          <button
+            key={facet.scopeKey}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            data-category-scope={facet.scopeKey}
+            onClick={() => onSelectScope(facet.scopeKey)}
+            className={cn(
+              "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              selected
+                ? "border-sidebar-border bg-sidebar-row-active text-sidebar-foreground shadow-xs"
+                : "border-sidebar-border/70 bg-sidebar-control-surface/60 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+            )}
+          >
+            <span
+              aria-hidden
               className={cn(
-                "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                selected
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-sidebar-border/80 bg-sidebar-control-surface/70 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                "size-1.5 shrink-0 rounded-full",
+                CATEGORY_DOT_CLASS[facet.category.color],
+              )}
+            />
+            <span className="max-w-28 truncate">{facet.displayName}</span>
+            <span
+              className={cn(
+                "tabular-nums text-3xs",
+                selected ? "text-sidebar-foreground/75" : "text-sidebar-muted-foreground/80",
               )}
             >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1.5 shrink-0 rounded-full",
-                  CATEGORY_DOT_CLASS[facet.category.color],
-                  selected && "ring-1 ring-primary-foreground/80",
-                )}
-              />
-              <span className="max-w-28 truncate">{facet.displayName}</span>
-              <span className="tabular-nums opacity-75">{facet.count}</span>
-            </button>
-          );
-        })}
+              {facet.count}
+            </span>
+          </button>
+        );
+      })}
 
-        {hasOverflow ? (
-          <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={gt`More categories`}
-                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-sidebar-border/80 bg-sidebar-control-surface/70 px-2 text-2xs font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                />
-              }
-            >
-              <MoreHorizontalIcon className="size-3" aria-hidden />
-              <span>{gt`More`}</span>
-            </PopoverTrigger>
-            <PopoverPopup align="start" width="sm" padding="compact">
-              <div className="flex flex-col gap-2">
-                <Input
-                  size="sm"
-                  value={moreQuery}
-                  onChange={(event) => setMoreQuery(event.target.value)}
-                  placeholder={gt`Filter categories…`}
-                />
-                <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
-                  {filteredOverflowFacets.map((facet) => {
-                    const selected = selectedScope === facet.scopeKey;
-                    return (
-                      <button
-                        key={facet.scopeKey}
-                        type="button"
-                        onClick={() => {
-                          onSelectScope(facet.scopeKey);
-                          setMoreOpen(false);
-                        }}
-                        className={cn(
-                          "flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-xs",
-                          selected
-                            ? "bg-accent text-accent-foreground font-medium"
-                            : "text-foreground hover:bg-muted",
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              CATEGORY_DOT_CLASS[facet.category.color],
-                            )}
-                          />
-                          <span className="truncate">{facet.displayName}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
-                          {facet.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+      {hasOverflow ? (
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`More categories`}
+                className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-sidebar-border/70 bg-sidebar-control-surface/60 px-2 text-2xs font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
+            <MoreHorizontalIcon className="size-3" aria-hidden />
+            <span>{gt`More`}</span>
+          </PopoverTrigger>
+          <PopoverPopup align="start" width="sm" padding="compact">
+            <div className="flex flex-col gap-2">
+              <Input
+                size="sm"
+                value={moreQuery}
+                onChange={(event) => setMoreQuery(event.target.value)}
+                placeholder={gt`Filter categories…`}
+              />
+              <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                {filteredOverflowFacets.map((facet) => {
+                  const selected = selectedScope === facet.scopeKey;
+                  return (
+                    <button
+                      key={facet.scopeKey}
+                      type="button"
+                      onClick={() => {
+                        onSelectScope(facet.scopeKey);
+                        setMoreOpen(false);
+                      }}
+                      className={cn(
+                        "flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-xs",
+                        selected
+                          ? "bg-accent text-accent-foreground font-medium"
+                          : "text-foreground hover:bg-muted",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            CATEGORY_DOT_CLASS[facet.category.color],
+                          )}
+                        />
+                        <span className="truncate">{facet.displayName}</span>
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">
+                        {facet.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            </PopoverPopup>
-          </Popover>
-        ) : null}
-      </div>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
 
       {canCreateCategory && onCreateCategory ? (
         <Popover open={addOpen} onOpenChange={setAddOpen}>
@@ -203,7 +226,7 @@ export const SidebarCategoryFilter = memo(function SidebarCategoryFilter(props: 
               <button
                 type="button"
                 aria-label={gt`New category`}
-                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-dashed border-sidebar-border text-sidebar-muted-foreground hover:border-primary hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-dashed border-sidebar-border text-sidebar-muted-foreground hover:border-sidebar-foreground/40 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
           >

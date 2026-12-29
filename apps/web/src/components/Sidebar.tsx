@@ -2902,7 +2902,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? allVisibleSettledThreads
       : allVisibleSettledThreads.filter(matchesEffectiveProvider);
   const categoryFacets = buildCategoryFacets(
-    [...providerScopedAllWorkThreads, ...providerScopedAllSettledThreads],
+    providerScopedAllWorkThreads,
     categoriesByEnvironment,
     environmentLabelById,
   );
