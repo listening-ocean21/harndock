@@ -4,10 +4,10 @@ import {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 
-import { type M, mSource, getMessages, msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import type { MessageResolver } from "~/i18n/messages";
+import { getMessages, type MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 import { toastManager } from "../ui/toast";

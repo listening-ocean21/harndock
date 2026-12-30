@@ -14,10 +14,10 @@ import { EyeIcon, type LucideIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useEffectEvent, type ReactNode, useEffect, useState } from "react";
 
-import type { MessageResolver } from "../../i18n/messages";
+import { getMessages, type MessageResolver } from "../../i18n/messages";
 
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";

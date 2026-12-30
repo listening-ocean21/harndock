@@ -4,12 +4,13 @@ import type {
   ContextMenuSource,
   LocalApi,
 } from "@t3tools/contracts/ipc";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { isWebUrl } from "@t3tools/shared/url";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
+import { getMessages } from "~/i18n/messages";
 
 let cachedApi: LocalApi | undefined;
 

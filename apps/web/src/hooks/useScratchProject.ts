@@ -10,7 +10,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -21,6 +21,7 @@ import {
 } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
+import { getMessages } from "~/i18n/messages";
 
 async function reportScratchFailure(error: unknown, title?: string) {
   const m = await getMessages();

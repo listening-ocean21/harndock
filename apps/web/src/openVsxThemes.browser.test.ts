@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, setLocale } from "gt-react";
+import { setLocale } from "gt-react";
 import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,6 +9,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
 } from "@t3tools/shared/openVsxThemes";
+import { getMessages } from "~/i18n/messages";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {

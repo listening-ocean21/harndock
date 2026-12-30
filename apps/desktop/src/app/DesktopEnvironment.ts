@@ -92,7 +92,7 @@ export class DesktopEnvironment extends Context.Service<
 declare const __T3CODE_BUILD_PRODUCT_NAME__: string | undefined;
 declare const __T3CODE_BUILD_APP_ID__: string | undefined;
 
-const APP_BASE_NAME = "T3 Code";
+const APP_BASE_NAME = "Harndock";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;

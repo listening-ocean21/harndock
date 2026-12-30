@@ -1,5 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { getMessages } from "gt-react";
+
 import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -11,6 +11,7 @@ import { Sidebar, SidebarProvider } from "../ui/sidebar";
 import { SidebarChromeFooter } from "./SidebarChrome";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
+import { getMessages } from "~/i18n/messages";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();

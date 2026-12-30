@@ -1,4 +1,4 @@
-import { mSource, getMessages, msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -41,6 +41,7 @@ import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
 
+import { getMessages } from "~/i18n/messages";
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {

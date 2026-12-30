@@ -26,11 +26,12 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, mSource, getMessages, msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
+import { getMessages } from "~/i18n/messages";
 export type ScopedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
 interface ScopedSettingsEnvironment {

@@ -81,18 +81,7 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  getMessages,
-  msg,
-  T,
-  useGT,
-  useLocale,
-  useMessages,
-  Var,
-  plural,
-  part,
-  type Msg,
-} from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
@@ -201,6 +190,7 @@ import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
 } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { getMessages } from "~/i18n/messages";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 const WEEKDAY_SHORT = [

@@ -7,8 +7,8 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="theme-color" content="#000000" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/vector-comet-dev.png" sizes="512x512" />
+    <link rel="apple-touch-icon" href="/vector-comet-dev.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
@@ -775,13 +775,13 @@
       })();
     </script>
     <!-- vite.config.ts stamps the web build's channel into this title. -->
-    <title>T3 Code</title>
+    <title>Harndock</title>
   </head>
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="T3 Code splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
+        <div id="boot-shell-card" aria-label="Harndock splash screen">
+          <img id="boot-shell-logo" src="/vector-comet-dev.png" alt="Harndock" />
           <div id="boot-shell-progress" hidden>
             <p id="boot-shell-progress-title">Finishing update</p>
             <div id="boot-shell-progress-track" aria-hidden="true">
@@ -793,29 +793,27 @@
               ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
             </p>
             <p id="boot-shell-progress-hint" hidden>
-              This step can take a while with a lot of chat history. T3 Code opens when it's done.
+              This step can take a while with a lot of chat history. Harndock opens when it's done.
             </p>
           </div>
           <script>
-            const appStage = document.documentElement.dataset.appStage;
-            const rawDisplayName = document.documentElement.dataset.appDisplayName;
-            const isCustomBrand = Boolean(rawDisplayName && !/^T3 Code\b/i.test(rawDisplayName));
-            if (appStage === "dev" || isCustomBrand) {
-              const displayName = rawDisplayName || "Harndock (Dev)";
-              const brandName = displayName.replace(/\s*\(Dev\)$/, "");
-              const bootShellLogo = document.getElementById("boot-shell-logo");
-              if (bootShellLogo) {
-                bootShellLogo.src = "/vector-comet-dev.png";
-                bootShellLogo.alt = displayName;
-              }
-              const bootShellCard = document.getElementById("boot-shell-card");
-              if (bootShellCard) {
-                bootShellCard.setAttribute("aria-label", `${displayName} splash screen`);
-              }
-              const bootShellHint = document.getElementById("boot-shell-progress-hint");
-              if (bootShellHint) {
-                bootShellHint.textContent = bootShellHint.textContent.replace("T3 Code", brandName);
-              }
+            const displayName = document.documentElement.dataset.appDisplayName || "Harndock";
+            const brandName = displayName.replace(/\s*\((?:Dev|Beta|Nightly|Latest)\)$/i, "");
+            const bootShellLogo = document.getElementById("boot-shell-logo");
+            if (bootShellLogo) {
+              bootShellLogo.src = "/vector-comet-dev.png";
+              bootShellLogo.alt = displayName;
+            }
+            const bootShellCard = document.getElementById("boot-shell-card");
+            if (bootShellCard) {
+              bootShellCard.setAttribute("aria-label", `${displayName} splash screen`);
+            }
+            const bootShellHint = document.getElementById("boot-shell-progress-hint");
+            if (bootShellHint) {
+              bootShellHint.textContent = bootShellHint.textContent.replace(
+                "Harndock opens when it's done.",
+                `${brandName} opens when it's done.`,
+              );
             }
           </script>
         </div>

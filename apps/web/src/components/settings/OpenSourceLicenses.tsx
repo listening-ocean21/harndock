@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
-import { getMessages, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -28,6 +28,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { getMessages } from "~/i18n/messages";
 
 class LicenseManifestLoadError extends Schema.TaggedError<LicenseManifestLoadError>()(
   "LicenseManifestLoadError",

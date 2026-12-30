@@ -16,13 +16,13 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { mSource, getMessages, msg, select } from "gt-react";
+import { mSource, msg, select } from "gt-react";
 
 import { changeRequestTermKind } from "../components/pullRequest/changeRequestTerm";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { DiffPanelSelection } from "../diffPanelStore";
 import { type ClipboardTarget, writeTextToClipboard } from "../hooks/useCopyToClipboard";
-import type { MessageResolver } from "../i18n/messages";
+import { getMessages, type MessageResolver } from "../i18n/messages";
 import { linkedThreadTitle } from "../linkedThreadSurface";
 import type { RightPanelSurface } from "../rightPanelStore";
 

@@ -1,4 +1,4 @@
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   squashAtomCommandFailure,
@@ -18,6 +18,7 @@ import type {
 
 import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 
+import { getMessages } from "~/i18n/messages";
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;

@@ -1,10 +1,11 @@
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 
+import { getMessages } from "~/i18n/messages";
 const POLL_INTERVAL_MS = 1500;
 const CHECK_FAILED_MESSAGE = msg("Could not check permissions. We'll try again automatically.");
 

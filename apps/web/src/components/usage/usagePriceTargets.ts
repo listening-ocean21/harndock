@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch, UsageModelPriceOverride } from "@t3tools/contracts/settings";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
+import { getMessages } from "~/i18n/messages";
 
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;

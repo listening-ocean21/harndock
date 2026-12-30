@@ -133,9 +133,9 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
-  /** Sessions T3 Code ran, by the provider's own id. Claude's subagents carry their parent's. */
+  /** Sessions Harndock ran, by the provider's own id. Claude's subagents carry their parent's. */
   readonly t3Sessions?: ReadonlySet<string>;
-  /** Ids derived from what T3 Code stores. They count only for their own provider's records. */
+  /** Ids derived from what Harndock stores. They count only for their own provider's records. */
   readonly t3ProviderSessions?: ReadonlyMap<UsageRecord["provider"], ReadonlySet<string>>;
 }
 
@@ -499,7 +499,7 @@ interface Contribution {
   record: UsageRecord;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
-  /** A fork copies records under its own session, so any copy T3 Code ran counts for all. */
+  /** A fork copies records under its own session, so any copy Harndock ran counts for all. */
   ranByT3: boolean;
 }
 
@@ -568,7 +568,7 @@ export class UsageAggregator {
     return true;
   }
 
-  /** Another session has this same record. It adds no usage, but T3 Code may have run that one. */
+  /** Another session has this same record. It adds no usage, but Harndock may have run that one. */
   addCopy(dedupeKey: string, sessionId: string): void {
     const held = this.#seen.get(dedupeKey);
     if (held !== undefined) held.ranByT3 ||= this.#ranByT3(held.record.provider, sessionId);

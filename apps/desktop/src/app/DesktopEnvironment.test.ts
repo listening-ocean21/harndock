@@ -60,7 +60,7 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it("keeps Harndock branding scoped to development", () => {
+  it("uses Harndock branding across channels", () => {
     assert.deepEqual(
       DesktopEnvironment.resolveDesktopAppBranding({
         isDevelopment: true,
@@ -78,9 +78,9 @@ describe("DesktopEnvironment", () => {
         appVersion: "0.0.22",
       }),
       {
-        baseName: "T3 Code",
+        baseName: "Harndock",
         stageLabel: "Beta",
-        displayName: "T3 Code (Beta)",
+        displayName: "Harndock (Beta)",
       },
     );
     assert.deepEqual(
@@ -89,9 +89,9 @@ describe("DesktopEnvironment", () => {
         appVersion: "0.1.15-nightly.20261223.1",
       }),
       {
-        baseName: "T3 Code",
+        baseName: "Harndock",
         stageLabel: "Nightly",
-        displayName: "T3 Code (Nightly)",
+        displayName: "Harndock (Nightly)",
       },
     );
   });

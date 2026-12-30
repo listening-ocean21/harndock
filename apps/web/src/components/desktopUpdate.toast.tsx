@@ -1,5 +1,5 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { type M, getMessages, msg, T } from "gt-react";
+import { type M, msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
 import {
@@ -8,6 +8,7 @@ import {
 } from "./desktopUpdate.logic";
 import { toastManager } from "./ui/toast";
 
+import { getMessages } from "~/i18n/messages";
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
 
 export async function openDesktopUpdateReleaseNotes(

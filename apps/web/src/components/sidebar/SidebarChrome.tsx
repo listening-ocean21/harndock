@@ -12,7 +12,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { APP_BASE_NAME, APP_STAGE_LABEL } from "../../branding";
+import { APP_BASE_NAME } from "../../branding";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { isHomeDraftOpen } from "../../homeDraft";
@@ -27,7 +27,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -91,7 +90,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand isElectron={isElectron} onBackdrop={backdropVariant !== null} />
+          <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
@@ -131,10 +130,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark
-          brand={resolveSidebarBrand(isElectron, APP_STAGE_LABEL, APP_BASE_NAME)}
-          onBackdrop={false}
-        />
+        <SidebarBrandMark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -185,23 +181,12 @@ function HistoryNavigationButton({
   );
 }
 
-export function resolveSidebarBrand(
-  isElectron: boolean,
-  stageLabel: string,
-  baseName?: string,
-): "harndock" | "t3-code" {
-  if (baseName && baseName.trim().toLowerCase() === "harndock") return "harndock";
-  return isElectron && stageLabel.trim().toLowerCase() === "dev" ? "harndock" : "t3-code";
-}
-
-function SidebarBrand({ isElectron, onBackdrop }: { isElectron: boolean; onBackdrop: boolean }) {
+function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   const router = useRouter();
-  const brand = resolveSidebarBrand(isElectron, APP_STAGE_LABEL, APP_BASE_NAME);
-  const isHarndock = brand === "harndock";
   return (
     <Link
-      aria-label={gt`${{ app: isHarndock ? "Harndock" : "T3 Code" }} home`}
+      aria-label={gt`${{ app: APP_BASE_NAME }} home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -214,46 +199,22 @@ function SidebarBrand({ isElectron, onBackdrop }: { isElectron: boolean; onBackd
       }}
       to="/"
     >
-      <SidebarBrandMark brand={brand} onBackdrop={onBackdrop} />
+      <SidebarBrandMark onBackdrop={onBackdrop} />
     </Link>
   );
 }
 
-export function SidebarBrandMark({
-  brand,
-  onBackdrop,
-}: {
-  brand: "harndock" | "t3-code";
-  onBackdrop: boolean;
-}) {
-  if (brand === "harndock") {
-    return (
-      <span
-        data-sidebar-brand="harndock"
-        className="inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight"
-      >
-        <span className="truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          {"Harndock"}
-        </span>
-      </span>
-    );
-  }
-
+export function SidebarBrandMark({ onBackdrop }: { readonly onBackdrop: boolean }) {
   return (
     <span
-      data-sidebar-brand="t3-code"
-      className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight"
+      data-sidebar-brand="harndock"
+      className={cn(
+        "inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight",
+        onBackdrop ? "text-white" : "text-foreground",
+      )}
     >
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
+      <span className="truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
+        Harndock
       </span>
     </span>
   );

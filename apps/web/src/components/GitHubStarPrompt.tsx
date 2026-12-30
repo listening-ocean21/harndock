@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
-import { type M, getMessages, msg } from "gt-react";
+import { type M, msg } from "gt-react";
 import { StarIcon } from "lucide-react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -42,6 +42,7 @@ import { environmentSession, sessionHasScope } from "../state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
 
+import { getMessages } from "~/i18n/messages";
 const SENT_KEY = GITHUB_STAR_PROMPT_SENT_KEY;
 const DISMISSED_KEY = GITHUB_STAR_PROMPT_DISMISSED_KEY;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.

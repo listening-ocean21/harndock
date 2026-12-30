@@ -1,4 +1,4 @@
-import { getMessages, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
@@ -44,6 +44,7 @@ import {
   waitForUpdateRestart,
 } from "./updateEverythingRun";
 
+import { getMessages } from "~/i18n/messages";
 const UPDATE_RESTART_DELAY_MS = 5_000;
 
 /** Servers this desktop app runs; they update with it. */

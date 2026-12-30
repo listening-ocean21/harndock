@@ -1,4 +1,3 @@
-import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
   appleSystemSpeechRate,
@@ -11,6 +10,7 @@ import {
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import { getMessages } from "~/i18n/messages";
 
 // Chromium starts loading the voices when they are first asked for, and returns none until then.
 // A computer without voices never reports any, so the wait is bounded.

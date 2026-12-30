@@ -8,7 +8,7 @@ import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
-import { type M, getMessages, msg, plural, part, type Msg } from "gt-react";
+import { type M, msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -17,6 +17,7 @@ import { environmentProjectClonesAtom } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 
+import { getMessages } from "~/i18n/messages";
 /** Matches the server's read cap: a larger file would arrive truncated. */
 export const COPYABLE_FILE_MAX_BYTES = 1024 * 1024;
 

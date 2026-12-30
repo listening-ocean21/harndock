@@ -21,7 +21,8 @@ import {
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { runPrimaryHttp } from "../../lib/runtime";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
+import { getMessages } from "~/i18n/messages";
 
 const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "fetch-session-state",

@@ -1,10 +1,11 @@
-import { getMessages, msg, type M } from "gt-react";
+import { msg, type M } from "gt-react";
 
 import type { PreviewFailure } from "./previewFailure";
 import { previewFailureText } from "./previewFailureMessages";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { BINARY_PREVIEW_MAX_BYTES } from "./binaryPreviewProtocol";
 
+import { getMessages } from "~/i18n/messages";
 export async function decodeImagePreview(
   src: string,
   heif: boolean,

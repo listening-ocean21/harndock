@@ -39,8 +39,9 @@ import {
   readRawAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
-import { getMessages, msg, useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { getMessages } from "~/i18n/messages";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 

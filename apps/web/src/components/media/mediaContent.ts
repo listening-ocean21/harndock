@@ -1,8 +1,9 @@
-import { type M, getMessages, msg } from "gt-react";
+import { type M, msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { base64Bytes } from "~/lib/base64";
 
+import { getMessages } from "~/i18n/messages";
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */

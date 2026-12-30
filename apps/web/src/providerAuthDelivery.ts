@@ -1,12 +1,13 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import * as Atom from "effect/reactivity/Atom";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
+import { getMessages } from "~/i18n/messages";
 
 type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>>;
 

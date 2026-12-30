@@ -9,7 +9,7 @@ import type {
   DesktopPendingSnapShot,
   DesktopSnapShotEvent,
 } from "@t3tools/contracts/ipc";
-import { getMessages, useMessages, msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
@@ -57,6 +57,7 @@ import {
 } from "../../questionAttachments";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
+import { getMessages } from "~/i18n/messages";
 
 type CaptureTarget = DraftId | ScopedThreadRef;
 type CaptureFailure = "missing-project" | "delivery";

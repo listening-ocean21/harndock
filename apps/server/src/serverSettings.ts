@@ -37,6 +37,8 @@ import {
   type ThreadTag,
 } from "@t3tools/contracts/threadTags";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Category ids use a synchronous pure helper without an Effect context.
+import * as NodeCrypto from "node:crypto";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -300,12 +302,10 @@ function applyThreadCategoriesMutation(
         );
       }
       const existingIds = new Set(current.map((item) => item.id));
-      let nextIndex = current.length + 1;
-      let id = `cat-${nextIndex}`;
-      while (existingIds.has(id)) {
-        nextIndex += 1;
-        id = `cat-${nextIndex}`;
-      }
+      let id: string;
+      do {
+        id = `cat-${NodeCrypto.randomUUID().slice(0, 8)}`;
+      } while (existingIds.has(id));
       const category: ThreadCategory = { id, name: mutation.name, color: mutation.color };
       const nextCategories = [...current, category];
       return Effect.succeed({
@@ -1518,7 +1518,7 @@ const make = Effect.gen(function* () {
           : mapSettingsSecrets(settings, (secret) =>
               moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
             );
-      // MCP values written into the file stay as written: T3 Code never rewrites a value it was given.
+      // MCP values written into the file stay as written: Harndock never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
       const stored = new Set<string>();

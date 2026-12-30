@@ -2,10 +2,11 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
+import { getMessages } from "~/i18n/messages";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
   if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {

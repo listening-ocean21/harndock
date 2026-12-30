@@ -6,7 +6,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestFilesViewedResult, PullRequestRef } from "@t3tools/contracts/pullRequest";
 
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
@@ -23,6 +23,7 @@ import {
   type FileViewedOverlay,
   type FileViewedPress,
 } from "./pullRequestFilesViewed.logic";
+import { getMessages } from "~/i18n/messages";
 
 export interface FilesViewedTarget {
   readonly environmentId: EnvironmentId;

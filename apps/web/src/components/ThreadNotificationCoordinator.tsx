@@ -1,5 +1,5 @@
-import { getMessages, msg, mSource } from "gt-react";
-import type { MessageResolver } from "../i18n/messages";
+import { msg, mSource } from "gt-react";
+import { getMessages, type MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,

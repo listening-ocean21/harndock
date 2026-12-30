@@ -6,13 +6,14 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import {
   finishRelayClientInstall,
   reportRelayClientInstallProgress,
   requestRelayClientInstallConfirmation,
 } from "./relayClientInstallDialog";
+import { getMessages } from "~/i18n/messages";
 
 const relayClientRpcError = (message: string) => (cause: unknown) =>
   new CloudEnvironmentLinkError({

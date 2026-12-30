@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, useMessages, msg, T, useGT } from "gt-react";
+import { useMessages, msg, T, useGT } from "gt-react";
 import { useEffectEvent, useEffect, useState } from "react";
 import template from "./fontViewer.html?raw";
 import css from "./fontViewer.css?inline";
@@ -8,6 +8,7 @@ import { previewHtml } from "./previewHtml";
 import { useTheme } from "~/hooks/useTheme";
 
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { getMessages } from "~/i18n/messages";
 
 const MAX_FONT_BYTES = 10 * 1024 * 1024;
 

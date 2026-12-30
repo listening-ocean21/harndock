@@ -42,14 +42,15 @@ import {
   DEFAULT_BROWSER_VIEWPORT,
   DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts/settings";
+import { APP_BASE_NAME } from "~/branding";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { type MessageResolver } from "../../i18n/messages";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { getMessages, type MessageResolver } from "../../i18n/messages";
 
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
@@ -697,7 +698,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
 
 const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   system: msg("Your default browser"),
-  app: "T3 Code",
+  app: APP_BASE_NAME,
 };
 
 function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {

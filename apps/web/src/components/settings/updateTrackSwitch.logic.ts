@@ -5,9 +5,9 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts/ipc";
 import { acceptsTrackSwitchRelease } from "@t3tools/shared/cliRelease";
-import { mSource, getMessages, msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import type { MessageResolver } from "../../i18n/messages";
+import { getMessages, type MessageResolver } from "../../i18n/messages";
 
 type TrackSwitchBridge = Pick<DesktopBridge, "setUpdateChannel">;
 

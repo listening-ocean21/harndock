@@ -167,7 +167,11 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
         .listSessions()
         .pipe(
           Effect.map((sessions) =>
-            sessions.filter((session) => session.client.label?.startsWith("T3 Code · ")),
+            sessions.filter(
+              (session) =>
+                PeerLinks.stripLinkClientNamePrefix(session.client.label ?? "") !==
+                (session.client.label ?? ""),
+            ),
           ),
         ),
     };

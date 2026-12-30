@@ -28,7 +28,7 @@ const RELEASES_URL =
   typeof __T3CODE_BUILD_UPDATE_REPOSITORY__ === "string" &&
   __T3CODE_BUILD_UPDATE_REPOSITORY__.trim().length > 0
     ? `https://github.com/${__T3CODE_BUILD_UPDATE_REPOSITORY__.trim()}/releases`
-    : "https://github.com/pingdotgg/t3code/releases";
+    : "https://github.com/listening-ocean21/harndock/releases";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -225,7 +225,7 @@ export const listen: Effect.Effect<
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
-          `T3 Code ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `${environment.branding.baseName} ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
         return;
       }

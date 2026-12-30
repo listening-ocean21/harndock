@@ -19,7 +19,7 @@ const AcpRegistryAgentId = TrimmedNonEmptyString.check(
 const ACP_REGISTRY_CDN_HOSTNAME = "cdn.agentclientprotocol.com";
 const ACP_REGISTRY_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
-/** Synthetic agent ID used by T3 Code to brand local DeepSeek Harness (DSH) ACP instances. */
+/** Synthetic agent ID used by Harndock to brand local DeepSeek Harness (DSH) ACP instances. */
 export const DSH_ACP_AGENT_ID = "deepseek-harness";
 
 const DSH_EXECUTABLES = new Set(["dsh", "dsh.exe", "dsh.cmd", "dsh.bat"]);

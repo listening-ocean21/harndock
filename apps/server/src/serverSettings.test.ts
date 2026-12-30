@@ -2638,6 +2638,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
+
+    it.effect("keeps generated thread category ids unique after removal", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+
+        const added = yield* service.updateThreadCategories({
+          type: "add",
+          name: "Temporary category",
+          color: "teal",
+        });
+        assert.equal(added.result, "added");
+        assert.isDefined(added.category);
+        const firstId = added.category!.id;
+        assert.match(firstId, /^cat-[0-9a-f]{8}$/);
+
+        yield* service.updateThreadCategories({ type: "remove", id: firstId });
+
+        const recreated = yield* service.updateThreadCategories({
+          type: "add",
+          name: "Replacement category",
+          color: "pink",
+        });
+        assert.equal(recreated.result, "added");
+        assert.isDefined(recreated.category);
+        assert.notEqual(recreated.category!.id, firstId);
+
+        const settings = yield* service.getSettings;
+        assert.isFalse(settings.threadCategories.some((category) => category.id === firstId));
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("validates thread category and tag preset mutations", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+
+        const updated = yield* service.updateThreadCategories({
+          type: "update",
+          id: "cat-feat",
+          name: "功能开发改",
+          color: "teal",
+        });
+        assert.equal(updated.result, "updated");
+        assert.equal(updated.category?.name, "功能开发改");
+        assert.equal(updated.category?.color, "teal");
+
+        const conflict = yield* service.updateThreadCategories({
+          type: "update",
+          id: "cat-fix",
+          name: "功能开发改",
+        });
+        assert.equal(conflict.result, "conflict");
+
+        const missing = yield* service.updateThreadCategories({
+          type: "update",
+          id: "cat-missing",
+          name: "Not found",
+        });
+        assert.equal(missing.result, "not_found");
+
+        const tagAdded = yield* service.updateThreadTagPresets({ type: "add", tag: "验收中" });
+        assert.equal(tagAdded.result, "added");
+        const tagPresent = yield* service.updateThreadTagPresets({ type: "add", tag: "验收中" });
+        assert.equal(tagPresent.result, "present");
+        const tagRenamed = yield* service.updateThreadTagPresets({
+          type: "rename",
+          from: "验收中",
+          to: "已验收",
+        });
+        assert.equal(tagRenamed.result, "renamed");
+        const tagConflict = yield* service.updateThreadTagPresets({
+          type: "rename",
+          from: "已验收",
+          to: "调研中",
+        });
+        assert.equal(tagConflict.result, "conflict");
+        const tagAbsent = yield* service.updateThreadTagPresets({
+          type: "remove",
+          tag: "不存在",
+        });
+        assert.equal(tagAbsent.result, "absent");
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
   },
 );
 

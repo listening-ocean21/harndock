@@ -14,7 +14,7 @@ if (!brandingScript || !logoScript) {
 
 function runBrandingScript(stageLabel: string, displayName: string) {
   const documentElement = { dataset: {} as Record<string, string | undefined> };
-  const fakeDocument = { title: "T3 Code", documentElement };
+  const fakeDocument = { title: "Harndock", documentElement };
   const fakeWindow = {
     desktopBridge: { getAppBranding: () => ({ displayName, stageLabel }) },
   };
@@ -29,7 +29,7 @@ function runBrandingScript(stageLabel: string, displayName: string) {
 }
 
 function runLogoScript(appStage: string, displayName?: string) {
-  const logo = { src: "/apple-touch-icon.png", alt: "T3 Code" };
+  const logo = { src: "/vector-comet-dev.png", alt: "Harndock" };
   const card = {
     attributes: {} as Record<string, string>,
     setAttribute(name: string, value: string) {
@@ -38,7 +38,7 @@ function runLogoScript(appStage: string, displayName?: string) {
   };
   const hint = {
     textContent:
-      "This step can take a while with a lot of chat history. T3 Code opens when it's done.",
+      "This step can take a while with a lot of chat history. Harndock opens when it's done.",
   };
   const fakeDocument = {
     documentElement: {
@@ -58,7 +58,7 @@ function runLogoScript(appStage: string, displayName?: string) {
 }
 
 describe("desktop boot splash branding", () => {
-  it("marks the dev stage and packaged Harndock with custom splash branding", () => {
+  it("marks the dev stage and packaged Harndock with the Harndock splash", () => {
     expect(runBrandingScript("Dev", "Harndock (Dev)")).toEqual({
       title: "Harndock (Dev)",
       appStage: "dev",
@@ -69,23 +69,26 @@ describe("desktop boot splash branding", () => {
       cardAriaLabel: "Harndock (Dev) splash screen",
       hint: "This step can take a while with a lot of chat history. Harndock opens when it's done.",
     });
-    expect(runLogoScript("beta", "Harndock")).toEqual({
-      logo: { src: "/vector-comet-dev.png", alt: "Harndock" },
-      cardAriaLabel: "Harndock splash screen",
+  });
+
+  it("uses the Harndock splash for packaged Beta builds and strips the stage from the hint", () => {
+    expect(runBrandingScript("Beta", "Harndock (Beta)")).toEqual({
+      title: "Harndock (Beta)",
+      appStage: "beta",
+      appDisplayName: "Harndock (Beta)",
+    });
+    expect(runLogoScript("beta", "Harndock (Beta)")).toEqual({
+      logo: { src: "/vector-comet-dev.png", alt: "Harndock (Beta)" },
+      cardAriaLabel: "Harndock (Beta) splash screen",
       hint: "This step can take a while with a lot of chat history. Harndock opens when it's done.",
     });
   });
 
-  it("keeps the default splash logo and appearance outside dev", () => {
-    expect(runBrandingScript("Beta", "T3 Code (Beta)")).toEqual({
-      title: "T3 Code (Beta)",
-      appStage: "beta",
-      appDisplayName: "T3 Code (Beta)",
-    });
-    expect(runLogoScript("beta", "T3 Code (Beta)")).toEqual({
-      logo: { src: "/apple-touch-icon.png", alt: "T3 Code" },
-      cardAriaLabel: undefined,
-      hint: "This step can take a while with a lot of chat history. T3 Code opens when it's done.",
+  it("falls back to Harndock when no desktop branding is injected", () => {
+    expect(runLogoScript("beta")).toEqual({
+      logo: { src: "/vector-comet-dev.png", alt: "Harndock" },
+      cardAriaLabel: "Harndock splash screen",
+      hint: "This step can take a while with a lot of chat history. Harndock opens when it's done.",
     });
   });
 });

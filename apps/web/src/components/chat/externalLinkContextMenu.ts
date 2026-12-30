@@ -1,6 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
-import { type M, getMessages, msg } from "gt-react";
+import { type M, msg } from "gt-react";
 
+import { getMessages } from "~/i18n/messages";
 type ExternalLinkContextMenuAction =
   | "open-in-preview"
   | "open-external"

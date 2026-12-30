@@ -75,7 +75,7 @@ import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
-import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
+import { plural, T, useGT, useMessages, Var } from "gt-react";
 
 import {
   useEnvironmentSettings,
@@ -138,6 +138,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { getMessages } from "~/i18n/messages";
 
 async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {
   const { question, consequence } = providerInstanceRemovalPrompt(row, await getMessages());

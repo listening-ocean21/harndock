@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts/projectClone";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
-import { getMessages, useLocale, useMessages, msg } from "gt-react";
+import { useLocale, useMessages, msg } from "gt-react";
 
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
@@ -30,6 +30,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
+import { getMessages } from "~/i18n/messages";
 
 export function ProjectCloneToastCoordinator() {
   const environments = useEnvironmentIdentities();

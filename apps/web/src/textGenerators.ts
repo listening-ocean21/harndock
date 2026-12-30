@@ -15,7 +15,7 @@ import type {
   TextGeneratorConfig,
   TextGeneratorModel,
 } from "@t3tools/contracts/settings";
-import { getMessages, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
@@ -23,7 +23,7 @@ import {
   type ProviderInstanceEntry,
   providerInstanceEntriesFor,
 } from "./providerInstances";
-import type { MessageResolver } from "./i18n/messages";
+import { getMessages, type MessageResolver } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";

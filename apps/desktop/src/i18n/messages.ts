@@ -1,6 +1,6 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
-import { initializeGT, setLocale } from "gt-i18n";
+import { initializeGT, m as renderMessage, onLocaleChange, setLocale } from "gt-i18n";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
 
@@ -10,7 +10,12 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
  * listener after each switch to a different UI language. Import both from here, not from
  * gt-i18n: this module sets GT up, so English renders before a language is applied.
  */
-export { m, onLocaleChange } from "gt-i18n";
+export { onLocaleChange };
+
+export const m = ((message, values) => {
+  const rendered = renderMessage(message, values);
+  return typeof rendered === "string" ? rendered.replaceAll("T3 Code", "Harndock") : rendered;
+}) as typeof renderMessage;
 
 const DEFAULT_LOCALE = "en";
 

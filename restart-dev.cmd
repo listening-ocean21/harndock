@@ -20,7 +20,7 @@ if not defined T3_DEV_HOME if exist "%USERPROFILE%\.t3\desktop-dev" set "T3_DEV_
 set "T3_OWNER_FILE="
 if defined T3_DEV_HOME set "T3_OWNER_FILE=%T3_DEV_HOME%\userdata\dev-runner-owner.txt"
 
-echo [restart-dev] Checking running T3 Code development instance...
+echo [restart-dev] Checking running Harndock development instance...
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$repo = $env:T3_REPO;" ^
@@ -46,7 +46,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$runners = @($runners | Sort-Object -Unique);" ^
   "$desktopDir = Join-Path $repo 'apps\desktop';" ^
   "$mainBundle = Join-Path $desktopDir 'dist-electron\main.cjs';" ^
-  "$electrons = @($all | Where-Object { $_.Name -match '^(electron|T3 Code.*)\.exe$' -and $_.CommandLine -and $_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') } | Select-Object -ExpandProperty ProcessId);" ^
+  "$electrons = @($all | Where-Object { $_.Name -match '^(electron|Harndock.*|Harndock.*)\.exe$' -and $_.CommandLine -and $_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') } | Select-Object -ExpandProperty ProcessId);" ^
   "$targets = @($runners + $electrons | Sort-Object -Unique);" ^
   "foreach ($procId in $targets) { if ($protected.ContainsKey([int]$procId)) { Write-Host '[restart-dev] Close this terminal and double-click restart-dev.cmd from Explorer.'; exit 2 } };" ^
   "if (-not $fullRestart -and $runners.Count -gt 0 -and (Test-Path -LiteralPath $mainBundle)) {" ^
@@ -62,7 +62,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "    $deadline = (Get-Date).AddSeconds(30);" ^
   "    while ((Get-Date) -lt $deadline) {" ^
   "      Start-Sleep -Milliseconds 500;" ^
-  "      $currentElectrons = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(electron|T3 Code.*)\.exe$' -and $_.CommandLine -and $_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') } | Select-Object -ExpandProperty ProcessId);" ^
+  "      $currentElectrons = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(electron|Harndock.*|Harndock.*)\.exe$' -and $_.CommandLine -and $_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') } | Select-Object -ExpandProperty ProcessId);" ^
   "      $newElectrons = @($currentElectrons | Where-Object { $oldElectrons -notcontains [int]$_ });" ^
   "      if ($newElectrons.Count -gt 0) { Write-Host '[restart-dev] Fast restart complete.'; exit 10 }" ^
   "    };" ^
@@ -90,7 +90,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "  };" ^
   "  if ($homeDir) { $runners += @($snapshot | Where-Object { $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -match 'scripts[/\\]dev-runner\.ts\s+dev:desktop' -and $_.CommandLine -like ('*' + $homeDir + '*') } | Select-Object -ExpandProperty ProcessId) };" ^
   "  $runners = @($runners | Sort-Object -Unique);" ^
-  "  $devElectrons = @($snapshot | Where-Object { $_.Name -match '^(electron|T3 Code.*)\.exe$' -and $_.CommandLine -and ($_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') -or ($_.Name -match '^electron(\.exe)?$' -and $_.CommandLine -like ('*' + $repo + '\node_modules\*'))) } | Select-Object -ExpandProperty ProcessId);" ^
+  "  $devElectrons = @($snapshot | Where-Object { $_.Name -match '^(electron|Harndock.*|Harndock.*)\.exe$' -and $_.CommandLine -and ($_.CommandLine -like ('*--t3code-dev-root=' + $desktopDir + '*') -or ($_.Name -match '^electron(\.exe)?$' -and $_.CommandLine -like ('*' + $repo + '\node_modules\*'))) } | Select-Object -ExpandProperty ProcessId);" ^
   "  $killSet = @{};" ^
   "  foreach ($procId in @($runners + $devElectrons)) { $killSet[[int]$procId] = $true };" ^
   "  foreach ($p in $snapshot) { $procId = [int]$p.ProcessId; if ($retiredPids.ContainsKey([int]$p.ParentProcessId)) { $killSet[$procId] = $true } };" ^
@@ -122,7 +122,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "  Start-Sleep -Milliseconds 250;" ^
   "};" ^
   "if (-not $stopped) {" ^
-  "  Write-Host '[restart-dev] Could not stop all T3 Code dev processes.';" ^
+  "  Write-Host '[restart-dev] Could not stop all Harndock dev processes.';" ^
   "  exit 1" ^
   "};" ^
   "Write-Host '[restart-dev] Existing development instance stopped.'"
@@ -140,7 +140,7 @@ if errorlevel 1 (
 
 cd /d "%T3_REPO%"
 set "PATH=%T3_REPO%\node_modules\.bin;%PATH%"
-echo [restart-dev] Starting T3 Code desktop development stack...
+echo [restart-dev] Starting Harndock desktop development stack...
 if defined T3_DEV_HOME (
   call vp run dev:desktop --home-dir "%T3_DEV_HOME%"
 ) else (
@@ -149,7 +149,7 @@ if defined T3_DEV_HOME (
 set "T3_EXIT=%ERRORLEVEL%"
 if not "%T3_EXIT%"=="0" (
   echo.
-  echo [restart-dev] T3 Code exited with code %T3_EXIT%.
+  echo [restart-dev] Harndock exited with code %T3_EXIT%.
   pause
 )
 exit /b %T3_EXIT%

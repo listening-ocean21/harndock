@@ -14,17 +14,7 @@ import type {
 } from "@t3tools/contracts/workflow";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import {
-  getMessages,
-  msg,
-  T,
-  useGT,
-  useMessages,
-  Var,
-  ordinal,
-  part as gtPart,
-  plural,
-} from "gt-react";
+import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -54,7 +44,7 @@ import { cn } from "../../lib/utils";
 import { visibleClock } from "../../lib/visibleClock";
 import { useQuietThreadShellSelector, useThreadModelSelection } from "../../state/entities";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { type MessageResolver } from "../../i18n/messages";
+import { getMessages, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";

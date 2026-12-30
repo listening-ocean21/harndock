@@ -12,7 +12,7 @@ import {
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
@@ -30,6 +30,7 @@ import {
   hasUnsavedProjectFile,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
+import { getMessages } from "~/i18n/messages";
 
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;

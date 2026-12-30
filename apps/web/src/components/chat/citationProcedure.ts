@@ -4,12 +4,13 @@ import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared
 import type * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 import type { TimelineEntry } from "../../session-logic";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { toastManager } from "../ui/toast";
 import type { AssistantCitationRequest } from "./AssistantCitationSource";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { getMessages } from "~/i18n/messages";
 
 /** Whether the cited response is in the loaded history, after paging toward it. */
 export type CitedHistory =

@@ -1,11 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
+import { getMessages } from "~/i18n/messages";
 
 /**
  * After a clone, suggests installing the forge app on the repository's owner when the server is

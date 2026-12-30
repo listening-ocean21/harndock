@@ -11,7 +11,7 @@ import type { AuthMcpApprovalDetails } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { getMessages, msg, T, useGT } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
@@ -27,6 +27,7 @@ import {
   McpConsent,
   readAuthorizationRequest,
 } from "./ConnectAgentSurface";
+import { getMessages } from "~/i18n/messages";
 
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);

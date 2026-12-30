@@ -34,7 +34,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -71,6 +71,7 @@ import {
   unplacedGuestMessages,
 } from "./guestStream.logic";
 import { guestTurnItemSource } from "./guestTurnItemSource";
+import { getMessages } from "~/i18n/messages";
 
 interface GuestEntry {
   /** Unspent invite from the URL hash, if this load came from a link. */

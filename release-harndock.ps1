@@ -77,7 +77,8 @@ if (-not $NoCommit) {
     "vite.config.ts",
     "release-harndock.ps1",
     "release-harndock.cmd",
-    "restart-dev.cmd"
+    "restart-dev.cmd",
+    "oxlint-plugin-t3code"
   ) | Where-Object { Test-Path (Join-Path $repoRoot $_) }
 
   $statusLines = @(git status --porcelain=v1 --untracked-files=all -- @includePaths)

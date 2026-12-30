@@ -6,7 +6,8 @@ import {
   SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import * as Schema from "effect/Schema";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
+import { getMessages } from "~/i18n/messages";
 
 export interface DeviceHostCheckTarget {
   environmentId: EnvironmentId;

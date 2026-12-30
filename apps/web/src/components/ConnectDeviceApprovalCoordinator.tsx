@@ -18,7 +18,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { useMessages, getMessages, msg, plural, part } from "gt-react";
+import { useMessages, msg, plural, part } from "gt-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 
@@ -32,6 +32,7 @@ import { describeConnectDeviceClient } from "./settings/ConnectionsSettings.logi
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
 
+import { getMessages } from "~/i18n/messages";
 const accessChangesAtom = environmentAtomList("web-connect-device-access", (environmentId) =>
   authEnvironment.accessChanges({ environmentId, input: null }),
 );

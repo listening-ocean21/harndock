@@ -39,7 +39,7 @@ import {
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { movePendingKeys } from "./pendingKeys";
 import {
@@ -66,6 +66,7 @@ import {
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { getMessages } from "~/i18n/messages";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,

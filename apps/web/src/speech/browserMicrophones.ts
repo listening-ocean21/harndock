@@ -9,7 +9,8 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from "./microphoneOrder";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
+import { getMessages } from "~/i18n/messages";
 
 export type BrowserMicrophone = Pick<MediaDeviceInfo, "deviceId" | "label">;
 

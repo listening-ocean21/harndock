@@ -1,9 +1,10 @@
-import { getMessages, msg, plural, part } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 
+import { getMessages } from "~/i18n/messages";
 const pendingConfirmations = new Map<Window, number>();
 
 /** Whether a terminal-close action is waiting on settings or user confirmation. */

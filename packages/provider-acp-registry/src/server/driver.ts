@@ -482,7 +482,7 @@ const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitia
       auth: { status: "unknown" },
       message: input.settings.enabled
         ? "Checking ACP Registry agent readiness..."
-        : "ACP Registry is disabled in T3 Code settings.",
+        : "ACP Registry is disabled in Harndock settings.",
     });
   },
 );
@@ -511,7 +511,7 @@ export function buildCheckedAcpRegistrySnapshot(
       ? `Sign in in provider settings using "${advertisedAuthMethod.name}". The login terminal runs on this environment.`
       : advertisedAuthMethod.type === "env_var" &&
           (advertisedAuthMethod.envVarNames?.length ?? 0) > 0
-        ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. T3 Code will detect it on the next provider refresh.`
+        ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. Harndock will detect it on the next provider refresh.`
         : `Sign in in provider settings using "${advertisedAuthMethod.name}".`
     : undefined;
   return baseSnapshot({
@@ -879,13 +879,14 @@ export const AcpRegistryDriver: ProviderDriver<
           : provider,
       ),
       Effect.flatMap(withLiveRuntimeState),
-      Effect.flatMap((provider) =>
-        usageProbe === undefined ||
-        !provider.enabled ||
-        !provider.installed ||
-        provider.auth.status === "unauthenticated"
-          ? Effect.succeed(provider)
-          : usageProbe.check.pipe(Effect.map((usageLimits) => ({ ...provider, usageLimits }))),
+      Effect.filterOrElse(
+        (provider) =>
+          usageProbe === undefined ||
+          !provider.enabled ||
+          !provider.installed ||
+          provider.auth.status === "unauthenticated",
+        (provider) =>
+          usageProbe!.check.pipe(Effect.map((usageLimits) => ({ ...provider, usageLimits }))),
       ),
     );
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (

@@ -1,15 +1,16 @@
 import { initializeGT } from "gt-react";
 
 import { loadOptionalChunk } from "../lib/chunkReloadGuard";
+import { brandTranslationTree } from "./brand";
+import brandedEnglishTranslations from "./brandedEnglish.json";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
-// English is the source text, so it never loads a chunk.
 async function loadTranslations(locale: string): Promise<unknown> {
-  if (locale === DEFAULT_LOCALE) return {};
+  if (locale === DEFAULT_LOCALE) return brandedEnglishTranslations;
   const module: { default: unknown } = await loadOptionalChunk(
     () => import(`./translations/${locale}.json`),
   );
-  return module.default;
+  return brandTranslationTree(module.default);
 }
 
 initializeGT({

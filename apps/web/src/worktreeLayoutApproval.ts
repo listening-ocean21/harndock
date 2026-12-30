@@ -3,12 +3,13 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { filesystemEnvironment } from "./state/filesystem";
 import { environmentPresentations } from "./state/presentation";
 import { readEnvironmentScope } from "./state/session";
+import { getMessages } from "~/i18n/messages";
 
 export interface WorktreeLayoutApprovalRequest {
   /** Names this request, so an answer reaches only the request whose commands were on screen. */

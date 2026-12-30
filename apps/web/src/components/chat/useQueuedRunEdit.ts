@@ -1,4 +1,4 @@
-import { getMessages, useMessages, msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -90,6 +90,7 @@ import {
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
 
+import { getMessages } from "~/i18n/messages";
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
   readonly runId: RunId;

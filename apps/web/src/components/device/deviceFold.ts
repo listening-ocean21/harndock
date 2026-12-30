@@ -1,9 +1,10 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAccess";
 import * as Schema from "effect/Schema";
-import { getMessages, msg } from "gt-react";
+import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { getMessages } from "~/i18n/messages";
 
 export type AndroidFoldPosture = "closed" | "opened";
 
