@@ -4,6 +4,9 @@ param(
   [ValidateSet("patch", "minor", "major")]
   [string]$Bump = "patch",
   [string]$GitHubUser = "listening-ocean21",
+  [string]$Notes = "",
+  [string]$NotesModel = "deepseek-flash",
+  [switch]$NoAiNotes,
   [switch]$NoCommit,
   [switch]$DryRun
 )
@@ -13,11 +16,82 @@ $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $repoRoot
 
 function Invoke-Git {
-  param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args)
-  & git @Args
+  # 用自动变量 $args 透传：写成 param 时，git 的 -a/-f/-F 会被 PowerShell 绑定成函数自身的命名参数
+  & git @args
   if ($LASTEXITCODE -ne 0) {
-    throw "git $($Args -join ' ') failed with exit code $LASTEXITCODE"
+    throw "git $($args -join ' ') failed with exit code $LASTEXITCODE"
   }
+}
+
+function Get-PreviousReleaseTag {
+  param([string]$CurrentTag)
+  if ($CurrentTag -notmatch '^v(\d+)\.(\d+)\.(\d+)$') {
+    throw "Invalid release tag: $CurrentTag"
+  }
+  $current = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+  $best = $null
+  foreach ($t in @(git tag -l "v*")) {
+    if ($t -match '^v(\d+)\.(\d+)\.(\d+)$') {
+      $ver = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+      if ($ver -lt $current -and ($null -eq $best -or $ver -gt $best)) { $best = $ver }
+    }
+  }
+  if ($null -ne $best) { return "v$best" }
+  return $null
+}
+
+function Get-ReleaseNoteCommits {
+  param([string]$CurrentTag)
+  $previous = Get-PreviousReleaseTag -CurrentTag $CurrentTag
+  $gitArgs = @("log", "--no-merges", "--pretty=format:%s")
+  if ($previous) { $gitArgs += "$previous..HEAD" } else { $gitArgs += @("-n", "20", "HEAD") }
+  $line = & git @gitArgs
+  if ($LASTEXITCODE -ne 0) { return @() }
+  return @($line | Where-Object { $_.Trim() -and $_ -notmatch '^chore(\([^)]*\))?: release\b' })
+}
+
+function Get-AiReleaseNotes {
+  param([string[]]$Commits, [string]$Model)
+  if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { return $null }
+  $list = ($Commits | ForEach-Object { "- $_" }) -join "`n"
+  $prompt = @"
+你是 Harndock 的发版说明编辑。下面是本次发版包含的提交：
+
+$list
+
+请把它们改写成中文版更新说明，只输出 Markdown 正文：
+- 第一行固定为：## 更新内容
+- 用三级标题分组：### 破坏性变更 / ### 新功能 / ### 问题修复 / ### 其他更新，没有内容的分组不要输出
+- 每条一行，格式为 "- 说明"，用简洁中文说清用户能感知的变化
+- 保留模块名和专有名词原文（如 sidebar、DSH、Harndock、Android），可写成 "sidebar：..."
+- 合并重复条目，忽略纯发布或版本号类提交
+- 不要输出代码块、解释或任何额外文字
+"@
+  try {
+    $out = $prompt | & claude -p --output-format text --model $Model --tools "" --disable-slash-commands --permission-mode dontAsk 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
+    $text = ($out | Out-String).Trim()
+    if ($text -notmatch '^##\s') { return $null }
+    return $text
+  } catch {
+    return $null
+  }
+}
+
+function Get-ReleaseNotes {
+  param([string]$CurrentTag, [string]$Version)
+  if ($Notes.Trim()) { return $Notes.Trim() }
+  $commits = @(Get-ReleaseNoteCommits -CurrentTag $CurrentTag)
+  if (-not $NoAiNotes -and $commits.Count -gt 0) {
+    $ai = Get-AiReleaseNotes -Commits $commits -Model $NotesModel
+    if ($ai) { return $ai }
+  }
+  $script = Join-Path $repoRoot ".github\scripts\harndock-release-notes.cjs"
+  if ((Test-Path $script) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+    $fallback = (& node $script --version $Version 2>$null | Out-String).Trim()
+    if ($fallback) { return $fallback }
+  }
+  return ""
 }
 
 $branch = (git branch --show-current).Trim()
@@ -98,13 +172,25 @@ if (-not $NoCommit) {
   }
 }
 
-# 3. Create tag on HEAD
+# 3. Create annotated tag on HEAD (release notes live in the tag message so the
+#    release workflow can use them as the GitHub release body).
 $headSha = (git rev-parse --short HEAD).Trim()
+$notesText = Get-ReleaseNotes -CurrentTag $tag -Version $cleanVersion
 Write-Host "[release-harndock] Target : $headSha -> $tag" -ForegroundColor Cyan
+if ($notesText) {
+  Write-Host "[release-harndock] Release notes:" -ForegroundColor Cyan
+  Write-Host $notesText
+} else {
+  Write-Host "[release-harndock] No release notes text collected; tag will carry the default message." -ForegroundColor Yellow
+}
 if ($DryRun) {
   Write-Host "[release-harndock] [DryRun] Would create tag $tag on $headSha" -ForegroundColor DarkGray
 } else {
-  Invoke-Git tag -f $tag
+  $notesFile = Join-Path ([System.IO.Path]::GetTempPath()) "harndock-release-notes-$tag.md"
+  $notesBody = if ($notesText) { $notesText } else { "## 更新内容`n`n- $tag" }
+  [System.IO.File]::WriteAllText($notesFile, $notesBody, (New-Object System.Text.UTF8Encoding($false)))
+  Invoke-Git tag -a -f $tag -F $notesFile --cleanup=verbatim
+  Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 }
 
 # 4. Push branch + tag using origin URL (injecting GitHubUser@ for multi-account GCM)
