@@ -149,12 +149,18 @@ jobs:
         run: |
           set -euo pipefail
           notes_file="${RUNNER_TEMP}/harndock-release-notes.md"
-          tag_type="$(git cat-file -t "$TAG" 2>/dev/null || true)"
-          if [[ "$tag_type" == "tag" ]]; then
-            git tag -l --format='%(contents)' "$TAG" > "$notes_file"
-          else
-            node .github/scripts/harndock-release-notes.cjs --version "$VERSION" --out "$notes_file"
+          notes_body=""
+          if [[ -n "${TAG:-}" ]]; then
+            # actions/checkout 按 commit SHA 拉取会把 tag 变成轻量标签，这里重新取回远端的带注释 tag
+            git fetch --force --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" >/dev/null 2>&1 || true
+            if [[ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" == "tag" ]]; then
+              notes_body="$(git tag -l --format='%(contents)' "$TAG" 2>/dev/null || true)"
+            fi
           fi
+          if [[ -z "${notes_body//[[:space:]]/}" ]]; then
+            notes_body="$(node .github/scripts/harndock-release-notes.cjs --version "$VERSION")"
+          fi
+          printf '%s\n' "$notes_body" > "$notes_file"
           echo "notes_file=$notes_file" >> "$GITHUB_OUTPUT"
           cat "$notes_file"
 
