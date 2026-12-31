@@ -112,11 +112,20 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+const configuredAppName = repoEnv.T3CODE_MOBILE_APP_NAME?.trim() || variant.appName;
+const configuredScheme = repoEnv.T3CODE_MOBILE_SCHEME?.trim() || variant.scheme;
+const configuredAndroidPackage =
+  repoEnv.T3CODE_MOBILE_ANDROID_PACKAGE?.trim() || variant.androidPackage;
+const configuredIcon = repoEnv.T3CODE_MOBILE_ICON?.trim() || variant.assets.appIcon;
+const configuredAndroidAdaptiveForeground =
+  repoEnv.T3CODE_MOBILE_ICON?.trim() || variant.assets.androidAdaptiveForeground;
+const configuredAndroidAdaptiveBackgroundColor =
+  repoEnv.T3CODE_MOBILE_ADAPTIVE_BG_COLOR?.trim() || variant.assets.androidAdaptiveBackgroundColor;
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
-  : variant.iosBundleIdentifier;
+  : repoEnv.T3CODE_MOBILE_IOS_BUNDLE_ID?.trim() || variant.iosBundleIdentifier;
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -237,17 +246,17 @@ const microphonePermission =
   "Allow T3 Code to use your microphone for voice input and video recording.";
 
 const config: ExpoConfig = {
-  name: variant.appName,
+  name: configuredAppName,
   slug: "t3-code",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  scheme: configuredScheme,
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  icon: variant.assets.appIcon,
+  icon: configuredIcon,
   userInterfaceStyle: "automatic",
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
@@ -302,17 +311,17 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
-    package: variant.androidPackage,
+    icon: configuredIcon,
+    package: configuredAndroidPackage,
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+      backgroundColor: configuredAndroidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
         ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
         : {}),
-      foregroundImage: variant.assets.androidAdaptiveForeground,
+      foregroundImage: configuredAndroidAdaptiveForeground,
       monochromeImage: variant.assets.androidMonochromeIcon,
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
@@ -329,7 +338,7 @@ const config: ExpoConfig = {
     ],
   },
   web: {
-    favicon: variant.assets.appIcon,
+    favicon: configuredIcon,
   },
   plugins: [
     "expo-asset",
@@ -397,8 +406,8 @@ const config: ExpoConfig = {
       {
         androidIcons: {
           shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+            foregroundImage: configuredAndroidAdaptiveForeground,
+            backgroundColor: configuredAndroidAdaptiveBackgroundColor,
             ...(variant.assets.androidAdaptiveBackgroundImage
               ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
               : {}),
